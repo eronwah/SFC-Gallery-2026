@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#F4F7FC">
+  <meta name="description" content="Share your favorite moments from Singles For Christ, MOPH Cabanatuan - Christmas Party (December 12, 2026).">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="SFC Christmas Party">
+  <meta property="og:title" content="Singles For Christ, MOPH Cabanatuan - Christmas Party">
+  <meta property="og:description" content="Snap, share and heart memories from our SFC Christmas Party — December 12, 2026.">
+  <title>Singles For Christ, MOPH Cabanatuan - Christmas Party</title>
+
+  <link rel="icon" type="image/png" href="assets/sfc-logo.png">
+  <link rel="apple-touch-icon" href="assets/sfc-logo.png">
+  <link rel="preload" as="image" href="assets/sfc-logo.png">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="preconnect" href="https://script.google.com">
+  <link rel="preconnect" href="https://lh3.googleusercontent.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="frame">
+    <main class="app" id="app">
+
+      <!-- ================= 1. PRE-LOADING SCREEN (3–5s Modern Circular Loader) ================= -->
+      <section class="view loader-view" id="loadingView" aria-label="Loading gallery">
+        <div class="loader-inner">
+          <div class="orbital-loader" aria-hidden="true">
+            <div class="orbital-halo"></div>
+            <svg class="orbital-svg" viewBox="0 0 160 160" fill="none">
+              <defs>
+                <linearGradient id="sfcOrbitGrad" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#0F3D91"/>
+                  <stop offset="55%" stop-color="#2563EB"/>
+                  <stop offset="100%" stop-color="#60A5FA" stop-opacity="0.12"/>
+                </linearGradient>
+                <linearGradient id="sfcProgGrad" x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stop-color="#1D4ED8"/>
+                  <stop offset="100%" stop-color="#38BDF8"/>
+                </linearGradient>
+              </defs>
+              <!-- Subtle base track -->
+              <circle cx="80" cy="80" r="66" stroke="#DCE5F4" stroke-width="3.5"/>
+              <!-- Live progress ring (stroke-dashoffset driven by JS 0 -> 100%) -->
+              <circle id="loaderProgressCircle" cx="80" cy="80" r="66" stroke="url(#sfcProgGrad)" stroke-width="4" stroke-linecap="round"
+                stroke-dasharray="414.69" stroke-dashoffset="414.69" transform="rotate(-90 80 80)"/>
+              <!-- Outer sweeping orbital arc -->
+              <circle class="orbital-spin-cw" cx="80" cy="80" r="57" stroke="url(#sfcOrbitGrad)" stroke-width="3" stroke-linecap="round" stroke-dasharray="170 190"/>
+              <!-- Inner counter-rotating dashed accent ring -->
+              <circle class="orbital-spin-ccw" cx="80" cy="80" r="48" stroke="#3B82F6" stroke-opacity="0.4" stroke-width="2" stroke-linecap="round" stroke-dasharray="16 26"/>
+              <!-- Glowing orbital satellite dot -->
+              <g class="orbital-spin-cw">
+                <circle cx="80" cy="23" r="4.5" fill="#1D4ED8"/>
+              </g>
+            </svg>
+            <div class="orbital-logo-box">
+              <img class="orbital-logo" src="assets/sfc-logo.png" alt="Singles For Christ Logo" width="64" height="64">
+            </div>
+          </div>
+
+          <p class="eyebrow">Singles For Christ · MOPH Cabanatuan</p>
+          <h1 class="loader-title" data-title>Singles For Christ, MOPH Cabanatuan - Christmas Party</h1>
+          <p class="loader-date" data-date>December 12, 2026</p>
+
+          <div class="loader-pill">
+            <span class="loader-dot"></span>
+            <span id="loaderStatusText">Preparing party gallery… 0%</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 2. GUEST LIST LOGIN SCREEN ================= -->
+      <section class="view login-view" id="loginView" aria-labelledby="loginTitle" hidden>
+        <div class="login-inner">
+          <div class="brand-badge">
+            <img src="assets/sfc-logo.png" alt="Singles For Christ Logo" width="68" height="68">
+          </div>
+          <p class="eyebrow">Guest Check-In</p>
+          <h1 class="section-title" id="loginTitle" data-title>Singles For Christ, MOPH Cabanatuan - Christmas Party</h1>
+          <p class="section-date" data-date>December 12, 2026</p>
+          <p class="login-lead">Enter your name below to verify against our official SFC Christmas Party guest list.</p>
+
+          <form class="login-form" id="loginForm" novalidate>
+            <div class="form-group">
+              <label for="loginFirstName">First Name <span class="req">*</span></label>
+              <input class="field" id="loginFirstName" name="firstName" type="text" maxlength="50" autocomplete="given-name" autocapitalize="words" placeholder="e.g. Juan" required>
+            </div>
+            <div class="form-group">
+              <label for="loginLastName">Last Name <span class="req">*</span></label>
+              <input class="field" id="loginLastName" name="lastName" type="text" maxlength="50" autocomplete="family-name" autocapitalize="words" placeholder="e.g. Dela Cruz" required>
+            </div>
+            <div class="form-group">
+              <label for="loginNickname">Nickname <span class="opt">(Optional — shown on your posts)</span></label>
+              <input class="field" id="loginNickname" name="nickname" type="text" maxlength="40" autocomplete="nickname" autocapitalize="words" placeholder="Leave blank to show First &amp; Last Name">
+            </div>
+
+            <p class="field-error" id="loginError" role="alert"></p>
+
+            <button class="btn btn-primary btn-lg btn-block" id="loginSubmitBtn" type="submit">
+              Verify &amp; Continue
+            </button>
+          </form>
+        </div>
+      </section>
+
+      <!-- ================= 3. WELCOME & INSTRUCTIONS SCREEN ================= -->
+      <section class="view welcome" id="welcomeView" aria-labelledby="welcomeTitle" hidden>
+        <div class="welcome-inner">
+          <div class="brand-badge">
+            <img src="assets/sfc-logo.png" alt="Singles For Christ Logo" width="72" height="72">
+          </div>
+          <p class="eyebrow" id="welcomeGreeting">Welcome to our party gallery</p>
+          <h1 class="section-title" id="welcomeTitle" data-title>Singles For Christ, MOPH Cabanatuan - Christmas Party</h1>
+          <p class="section-date" data-date>December 12, 2026</p>
+
+          <p class="welcome-lead">Celebrate with our SFC family! Capture and share your favorite moments from tonight.</p>
+
+          <ol class="steps">
+            <li class="step">
+              <span class="step-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.6l1.2-1.8A1.5 1.5 0 0 1 10.5 3.5h3a1.5 1.5 0 0 1 1.2.7L15.9 6h1.6A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.5"/></svg>
+              </span>
+              <span class="step-text"><strong>Snap or upload from the bottom bar</strong><span>Take a quick camera shot or pick up to 10 swipeable photos in 1 post.</span></span>
+            </li>
+            <li class="step">
+              <span class="step-icon sky" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>
+              </span>
+              <span class="step-text"><strong>Heart your favorites</strong><span>Tap the heart or double-tap any photo in the feed.</span></span>
+            </li>
+            <li class="step">
+              <span class="step-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l1-4A8 8 0 1 1 20 12z"/></svg>
+              </span>
+              <span class="step-text"><strong>Leave a Christmas greeting</strong><span>Share your joy and comments with the community.</span></span>
+            </li>
+          </ol>
+
+          <button class="btn btn-primary btn-lg btn-block" id="enterBtn" type="button">Enter Party Gallery</button>
+        </div>
+      </section>
+
+      <!-- ================= 4. FEED VIEW + BOTTOM NAVIGATION BAR ================= -->
+      <section class="view feed" id="feedView" hidden>
+        <header class="topbar" id="topbar">
+          <div class="topbar-row">
+            <div class="topbar-logo-wrap">
+              <img class="topbar-logo" src="assets/sfc-logo.png" alt="SFC Logo" width="36" height="36">
+            </div>
+            <div class="topbar-titles">
+              <h1 class="topbar-title" id="galleryTitle" data-title>Singles For Christ, MOPH Cabanatuan - Christmas Party</h1>
+              <p class="topbar-date" data-date>December 12, 2026</p>
+            </div>
+            <div class="topbar-actions">
+              <button class="icon-btn" id="infoBtn" type="button" aria-label="How it works" title="How it works">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="7.6" r=".6" class="dot"/></svg>
+              </button>
+              <button class="icon-btn logout-btn" id="logoutBtn" type="button" aria-label="Log out" title="Log out">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <div class="admin-banner" id="adminBanner" hidden>
+          <span>🔒 Admin mode — hidden posts shown greyed</span>
+          <div class="admin-banner-actions">
+            <a class="btn btn-outline btn-xs" href="qr-cards.html" target="_blank" rel="noopener">🖨️ QR Cards</a>
+            <button class="btn btn-ghost btn-xs" id="adminExit" type="button">Exit</button>
+          </div>
+        </div>
+
+        <nav class="filters" id="filters" aria-label="Filter photos">
+          <button class="chip is-active" type="button" data-filter="all" aria-pressed="true">All Photos</button>
+          <button class="chip" type="button" data-filter="mine" aria-pressed="false">My Photos</button>
+          <button class="chip" type="button" data-filter="guest" aria-pressed="false" id="guestChip">By Guest ▾</button>
+        </nav>
+
+        <div class="posts" id="posts" aria-live="polite"></div>
+        <div class="feed-status" id="feedStatus"></div>
+
+        <div class="load-more-wrap">
+          <button class="btn btn-outline btn-block" id="loadMoreBtn" type="button" hidden>Load More Memories</button>
+          <p class="feed-end" id="feedEnd" hidden>You've seen every memory 💙</p>
+        </div>
+
+        <!-- Fixed Bottom Navigation Bar for Camera & Upload -->
+        <nav class="bottom-nav" aria-label="Capture or upload photos">
+          <div class="bottom-nav-inner">
+            <button class="btn btn-primary btn-nav" id="cameraBtn" type="button">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.6l1.2-1.8A1.5 1.5 0 0 1 10.5 3.5h3a1.5 1.5 0 0 1 1.2.7L15.9 6h1.6A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.5"/></svg>
+              <span>Camera</span>
+            </button>
+            <button class="btn btn-outline btn-nav" id="uploadBtn" type="button">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M20.5 16l-5-5-8.5 8.5"/></svg>
+              <span>Upload</span>
+            </button>
+          </div>
+        </nav>
+      </section>
+
+      <button class="new-pill" id="newPill" type="button" hidden>↑ New Photos Added</button>
+    </main>
+  </div>
+
+  <!-- Native pickers (hidden) -->
+  <input type="file" id="cameraInput" accept="image/*" capture="environment" hidden>
+  <input type="file" id="galleryInput" accept="image/*" multiple hidden>
+
+  <div class="modal-root" id="modalRoot"></div>
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+
+  <noscript><p class="noscript">Please enable JavaScript to view the party gallery.</p></noscript>
+  <script src="app.js" defer></script>
+</body>
+</html>
