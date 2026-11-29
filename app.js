@@ -53,8 +53,8 @@
   const K = {
     guest: 'sfc_guest_v1',
     directory: 'sfc_guests_tab_dir_v1',
-    likes: 'sfc_likes_v1',
-    commentLikes: 'sfc_comment_likes_v1',
+    likesByGuest: 'sfc_likes_by_guest_v2',
+    commentLikesByGuest: 'sfc_comment_likes_by_guest_v2',
     commentLikeCounts: 'sfc_comment_like_counts_v1',
     notifsRead: 'sfc_notifs_read_v1',
     entered: 'sfc_entered_v1',
@@ -203,16 +203,92 @@
   const LS = makeStore(safeArea('localStorage'));
   const SS = makeStore(safeArea('sessionStorage'));
 
-  const liked = new Set(LS.get(K.likes, []));
-  const saveLikes = () => LS.set(K.likes, Array.from(liked).slice(-2000));
+  // Per-guest likes map: { [norm(guestDisplayName)]: [postId1, postId2, ...] }
+  const likesByGuestMap = LS.get(K.likesByGuest, {});
+  const saveLikesByGuest = () => LS.set(K.likesByGuest, likesByGuestMap);
 
-  const commentLiked = new Set(LS.get(K.commentLikes, []));
-  const saveCommentLikes = () => LS.set(K.commentLikes, Array.from(commentLiked).slice(-3000));
+  const commentLikesByGuestMap = LS.get(K.commentLikesByGuest, {});
+  const saveCommentLikesByGuest = () => LS.set(K.commentLikesByGuest, commentLikesByGuestMap);
+
   const localCommentCounts = LS.get(K.commentLikeCounts, {});
   const saveLocalCommentCounts = () => LS.set(K.commentLikeCounts, localCommentCounts);
 
   const readNotifIds = new Set(LS.get(K.notifsRead, []));
   const saveReadNotifs = () => LS.set(K.notifsRead, Array.from(readNotifIds).slice(-2000));
+
+  function currentGuestKey() {
+    const g = LS.get(K.guest, null);
+    if (!g) return '';
+    const name = g.displayName || g.nickname || ((g.firstName || '') + ' ' + (g.lastName || '')).trim();
+    return norm(name);
+  }
+
+  function currentGuestCandidateKeys() {
+    const g = LS.get(K.guest, null);
+    if (!g) return [];
+    return [g.displayName, g.nickname, g.fullName, ((g.firstName || '') + ' ' + (g.lastName || '')).trim()]
+      .map(norm)
+      .filter(Boolean);
+  }
+
+  function isPostLikedByCurrentGuest(p) {
+    const gKey = currentGuestKey();
+    if (!gKey || !p) return false;
+    const candidates = currentGuestCandidateKeys();
+    if (Array.isArray(p.likedBy) && p.likedBy.some(n => candidates.includes(norm(n)))) {
+      return true;
+    }
+    const arr = likesByGuestMap[gKey] || [];
+    return arr.includes(p.id);
+  }
+
+  function setPostLikedForCurrentGuest(p, on) {
+    const gKey = currentGuestKey();
+    const gName = Identity.name;
+    if (!gKey || !p) return;
+    const arr = new Set(likesByGuestMap[gKey] || []);
+    if (on) arr.add(p.id); else arr.delete(p.id);
+    likesByGuestMap[gKey] = Array.from(arr).slice(-2000);
+    saveLikesByGuest();
+
+    const candidates = currentGuestCandidateKeys();
+    const curList = Array.isArray(p.likedBy) ? p.likedBy.filter(n => !candidates.includes(norm(n))) : [];
+    if (on && gName) curList.push(gName);
+    p.likedBy = curList;
+  }
+
+  function isCommentLikedByCurrentGuest(c) {
+    const gKey = currentGuestKey();
+    if (!gKey || !c) return false;
+    const candidates = currentGuestCandidateKeys();
+    if (Array.isArray(c.likedBy) && c.likedBy.some(n => candidates.includes(norm(n)))) {
+      return true;
+    }
+    const arr = commentLikesByGuestMap[gKey] || [];
+    return arr.includes(c.id);
+  }
+
+  function setCommentLikedForCurrentGuest(c, on) {
+    const gKey = currentGuestKey();
+    const gName = Identity.name;
+    if (!gKey || !c) return;
+    const arr = new Set(commentLikesByGuestMap[gKey] || []);
+    if (on) arr.add(c.id); else arr.delete(c.id);
+    commentLikesByGuestMap[gKey] = Array.from(arr).slice(-3000);
+    saveCommentLikesByGuest();
+
+    const candidates = currentGuestCandidateKeys();
+    const curList = Array.isArray(c.likedBy) ? c.likedBy.filter(n => !candidates.includes(norm(n))) : [];
+    if (on && gName) curList.push(gName);
+    c.likedBy = curList;
+  }
+
+  function refreshAllLikeButtonsForGuest() {
+    state.posts.forEach(entry => {
+      updateLikeUI(entry);
+      renderComments(entry);
+    });
+  }
 
   /* ============================== UTILITIES ============================== */
   const norm = s => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -239,10 +315,13 @@
     p.fileIds = fileIds;
     p.url = urls[0] || '';
     p.fileId = fileIds[0] || '';
+    p.likedBy = Array.isArray(p.likedBy) ? p.likedBy.slice() : [];
+    p.likes = Math.max(p.likedBy.length, Number(p.likes) || 0);
     (p.comments || []).forEach(c => {
+      c.likedBy = Array.isArray(c.likedBy) ? c.likedBy.slice() : [];
       const serverLikes = Number(c.likes) || 0;
       const localLikes = Number(localCommentCounts[c.id]) || 0;
-      c.likes = Math.max(serverLikes, localLikes, commentLiked.has(c.id) ? 1 : 0);
+      c.likes = Math.max(c.likedBy.length, serverLikes, localLikes, isCommentLikedByCurrentGuest(c) ? 1 : 0);
     });
     return p;
   }
@@ -358,6 +437,7 @@
       };
       LS.set(K.guest, saved);
       registerKnownGuest(saved);
+      refreshAllLikeButtonsForGuest();
       return saved;
     },
     async require() {
@@ -376,6 +456,7 @@
       if (!yes) return;
       LS.del(K.guest);
       SS.del(K.entered);
+      refreshAllLikeButtonsForGuest();
       el.loginFirst.value = '';
       el.loginLast.value = '';
       el.loginNick.value = '';
@@ -1069,7 +1150,7 @@
     );
 
     const media = buildMediaContainer(p, () => {
-      if (!p._uploading && !liked.has(p.id)) toggleLike(entry);
+      if (!p._uploading && !isPostLikedByCurrentGuest(p)) toggleLike(entry);
     });
     r.media = media;
 
@@ -1176,7 +1257,7 @@
   }
 
   function updateLikeUI(entry) {
-    const on = liked.has(entry.data.id);
+    const on = isPostLikedByCurrentGuest(entry.data);
     const n = entry.data.likes;
     entry.refs.likeBtn.classList.toggle('is-liked', on);
     entry.refs.likeBtn.setAttribute('aria-pressed', String(on));
@@ -1191,7 +1272,7 @@
   }
 
   function buildCommentLikeButton(entry, c) {
-    const isLiked = commentLiked.has(c.id);
+    const isLiked = isCommentLikedByCurrentGuest(c);
     const count = Math.max(0, Number(c.likes) || 0);
     const btn = h('button', {
       class: 'comment-like-btn' + (isLiked ? ' is-liked' : ''),
@@ -1527,10 +1608,12 @@
       if (gen !== state.gen) return;
       state.cSince = data.serverTime - 60000;
 
+      const likedByMap = data.likedBy || {};
       for (const id of Object.keys(data.likes || {})) {
         const entry = state.posts.get(id);
-        if (entry && !state.likeBusy.get(id) && entry.data.likes !== data.likes[id]) {
-          entry.data.likes = data.likes[id];
+        if (entry && !state.likeBusy.get(id)) {
+          if (Array.isArray(likedByMap[id])) entry.data.likedBy = likedByMap[id];
+          if (entry.data.likes !== data.likes[id]) entry.data.likes = data.likes[id];
           updateLikeUI(entry);
         }
       }
@@ -1549,13 +1632,17 @@
       const touched = new Set();
       const hiddenC = new Set(data.hiddenComments || []);
       const commentLikesMap = data.commentLikes || {};
+      const commentLikedByMap = data.commentLikedBy || {};
       state.posts.forEach(entry => {
         const before = entry.data.comments.length;
         entry.data.comments = entry.data.comments.filter(c => !hiddenC.has(c.id));
         if (entry.data.comments.length !== before) touched.add(entry);
         entry.data.comments.forEach(c => {
+          if (Array.isArray(commentLikedByMap[c.id]) && !state.commentLikeBusy.get(c.id)) {
+            c.likedBy = commentLikedByMap[c.id];
+          }
           if (commentLikesMap[c.id] !== undefined && !state.commentLikeBusy.get(c.id)) {
-            const nextLikes = Math.max(Number(commentLikesMap[c.id]) || 0, Number(localCommentCounts[c.id]) || 0);
+            const nextLikes = Math.max((c.likedBy || []).length, Number(commentLikesMap[c.id]) || 0, Number(localCommentCounts[c.id]) || 0);
             if (c.likes !== nextLikes) {
               c.likes = nextLikes;
               touched.add(entry);
@@ -1620,15 +1707,18 @@
     updatePill();
   }
 
-  /* ============================== POST LIKES & COMMENT LIKES ============================== */
-  function toggleLike(entry) {
-    const id = entry.data.id;
-    const on = !liked.has(id);
+  /* ============================== POST LIKES & COMMENT LIKES (Per-Guest) ============================== */
+  async function toggleLike(entry) {
+    const guestName = await Identity.require();
+    if (!guestName) return;
+
+    const p = entry.data;
+    const id = p.id;
+    const on = !isPostLikedByCurrentGuest(p);
     const delta = on ? 1 : -1;
 
-    if (on) liked.add(id); else liked.delete(id);
-    saveLikes();
-    entry.data.likes = Math.max(0, entry.data.likes + delta);
+    setPostLikedForCurrentGuest(p, on);
+    p.likes = Math.max((p.likedBy || []).length, p.likes + delta);
     updateLikeUI(entry);
     if (on) {
       entry.refs.likeBtn.classList.remove('pop');
@@ -1640,15 +1730,15 @@
     const prev = state.likeQueue.get(id) || Promise.resolve();
     const next = prev.then(async () => {
       try {
-        const res = await Api.post('like', { postId: id, delta });
-        if (state.likeBusy.get(id) === 1 && typeof res.likes === 'number') {
-          entry.data.likes = res.likes;
+        const res = await Api.post('like', { postId: id, name: guestName, liked: on, delta });
+        if (state.likeBusy.get(id) === 1) {
+          if (Array.isArray(res.likedBy)) p.likedBy = res.likedBy;
+          if (typeof res.likes === 'number') p.likes = res.likes;
           updateLikeUI(entry);
         }
       } catch (err) {
-        if (on) liked.delete(id); else liked.add(id);
-        saveLikes();
-        entry.data.likes = Math.max(0, entry.data.likes - delta);
+        setPostLikedForCurrentGuest(p, !on);
+        p.likes = Math.max((p.likedBy || []).length, p.likes - delta);
         updateLikeUI(entry);
         toast(err.message || "Couldn't save your heart", 'error');
       } finally {
@@ -1660,13 +1750,15 @@
   }
 
   async function toggleCommentLike(entry, c, btnEl) {
+    const guestName = await Identity.require();
+    if (!guestName) return;
+
     const cid = c.id;
-    const on = !commentLiked.has(cid);
+    const on = !isCommentLikedByCurrentGuest(c);
     const delta = on ? 1 : -1;
 
-    if (on) commentLiked.add(cid); else commentLiked.delete(cid);
-    saveCommentLikes();
-    c.likes = Math.max(0, (Number(c.likes) || 0) + delta);
+    setCommentLikedForCurrentGuest(c, on);
+    c.likes = Math.max((c.likedBy || []).length, (Number(c.likes) || 0) + delta);
     localCommentCounts[cid] = c.likes;
     saveLocalCommentCounts();
 
@@ -1677,19 +1769,18 @@
 
     state.commentLikeBusy.set(cid, true);
     try {
-      const res = await Api.post('likeComment', { commentId: cid, delta });
-      if (res && typeof res.likes === 'number') {
-        c.likes = res.likes;
+      const res = await Api.post('likeComment', { commentId: cid, name: guestName, liked: on, delta });
+      if (res) {
+        if (Array.isArray(res.likedBy)) c.likedBy = res.likedBy;
+        if (typeof res.likes === 'number') c.likes = res.likes;
         localCommentCounts[cid] = c.likes;
         saveLocalCommentCounts();
         renderComments(entry);
       }
     } catch (err) {
-      // If backend hasn't been redeployed to v4 yet ("Unknown action"), keep the local optimistic like seamlessly!
       if (!/Unknown action/i.test(err.message || '')) {
-        if (on) commentLiked.delete(cid); else commentLiked.add(cid);
-        saveCommentLikes();
-        c.likes = Math.max(0, (Number(c.likes) || 0) - delta);
+        setCommentLikedForCurrentGuest(c, !on);
+        c.likes = Math.max((c.likedBy || []).length, (Number(c.likes) || 0) - delta);
         localCommentCounts[cid] = c.likes;
         saveLocalCommentCounts();
         renderComments(entry);
@@ -2747,21 +2838,44 @@
         case 'like': {
           const p = db.posts.find(x => x.id === b.postId);
           if (!p) throw new ApiError('Post not found');
-          p.likes = Math.max(0, p.likes + (b.delta > 0 ? 1 : -1)); save();
-          return { postId: p.id, likes: p.likes };
+          p.likedBy = Array.isArray(p.likedBy) ? p.likedBy : [];
+          const want = b.liked !== undefined ? Boolean(b.liked) : (b.delta > 0);
+          if (b.name) {
+            const gKey = norm(b.name);
+            const had = p.likedBy.some(n => norm(n) === gKey);
+            const anon = Math.max(0, (Number(p.likes) || 0) - p.likedBy.length);
+            p.likedBy = p.likedBy.filter(n => norm(n) !== gKey);
+            if (want) p.likedBy.push(b.name);
+            p.likes = p.likedBy.length + (!want && !had && anon > 0 ? anon - 1 : anon);
+          } else {
+            p.likes = Math.max(0, p.likes + (want ? 1 : -1));
+          }
+          save();
+          return { postId: p.id, likes: p.likes, likedBy: p.likedBy.slice() };
         }
         case 'comment': {
           if (!b.text) throw new ApiError('Comment is empty');
-          const c = { id: id('C'), postId: b.postId, ts: now, name: b.name, text: b.text, status: 'Active', likes: 0, replyTo: b.replyTo || '' };
+          const c = { id: id('C'), postId: b.postId, ts: now, name: b.name, text: b.text, status: 'Active', likes: 0, likedBy: [], replyTo: b.replyTo || '' };
           db.comments.push(c); save();
           return Object.assign({}, c);
         }
         case 'likeComment': {
           const c = db.comments.find(x => x.id === b.commentId);
           if (!c) throw new ApiError('Comment not found');
-          c.likes = Math.max(0, (Number(c.likes) || 0) + (b.delta > 0 ? 1 : -1));
+          c.likedBy = Array.isArray(c.likedBy) ? c.likedBy : [];
+          const want = b.liked !== undefined ? Boolean(b.liked) : (b.delta > 0);
+          if (b.name) {
+            const gKey = norm(b.name);
+            const had = c.likedBy.some(n => norm(n) === gKey);
+            const anon = Math.max(0, (Number(c.likes) || 0) - c.likedBy.length);
+            c.likedBy = c.likedBy.filter(n => norm(n) !== gKey);
+            if (want) c.likedBy.push(b.name);
+            c.likes = c.likedBy.length + (!want && !had && anon > 0 ? anon - 1 : anon);
+          } else {
+            c.likes = Math.max(0, (Number(c.likes) || 0) + (want ? 1 : -1));
+          }
           save();
-          return { commentId: c.id, likes: c.likes };
+          return { commentId: c.id, likes: c.likes, likedBy: c.likedBy.slice() };
         }
         case 'adminVerify': requireAdmin(b.pass); return { ok: true };
         case 'setPostStatus': {
