@@ -41,9 +41,9 @@ Your Google Sheet (`SFC - Christmas Party 2026`) is formatted with these **3 tab
 | `PostID` | `Timestamp` | `GuestName` | `Caption` | `ImageURL` | `DriveFileID` | `LikesCount` | `Status` |
 
 ### Tab 3: `Comments`
-| Col A | Col B | Col C | Col D | Col E | Col F |
-|---|---|---|---|---|---|
-| `CommentID` | `PostID` | `Timestamp` | `GuestName` | `CommentText` | `Status` |
+| Col A | Col B | Col C | Col D | Col E | Col F | Col G | Col H |
+|---|---|---|---|---|---|---|---|
+| `CommentID` | `PostID` | `Timestamp` | `GuestName` | `CommentText` | `Status` | `LikesCount` | `ReplyTo` |
 
 ---
 

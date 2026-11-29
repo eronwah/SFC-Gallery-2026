@@ -1,46 +1,61 @@
 /* =========================================================
-   Singles For Christ, MOPH Cabanatuan - Christmas Party
+   Singles for Christ - Cabanatuan · MOPH Chapter · Christmas Party 2026
    Vanilla JS · no dependencies · mobile-first
    Features:
+   - 3-Line Title Hierarchy ("Singles for Christ - Cabanatuan" / "MOPH Chapter" / "Christmas Party 2026")
    - 3–5s Modern Circular Orbital Ring Preloader
    - Guest List Login verified against Google Sheets 'Guests' tab
-     (FirstName, LastName, optional Nickname; displays Nickname if present,
-      otherwise FirstName LastName by default)
-   - Single-post swipeable carousels (2–10 photos in 1 post from Upload)
-   - 1-photo instant capture from Camera (docked in Bottom Navigation Bar)
-   - Mobile-data resilient IndexedDB background upload queue (1280px @ 0.72 JPEG)
+   - Always-open Instagram-style Bottom-Sheet Comments Modal (even at 0 comments)
+   - 1-Tap Quick Emoji Reaction Bar (❤️ 😂 👍 🔥 💯 👏 🙌 🎄 💙) that posts immediately
+   - Per-comment Heart reaction (+1/-1 count) & Reply ("Replying to Name", pre-fills @Name)
+   - '@' Mention searchable autocomplete & '#' Hashtag autocomplete + hashtag feed filtering
+   - Notifications Bell (🔔) in topbar for @mentions, replies, and comments on your posts
+   - Single-post swipeable carousels (2–10 photos) & IndexedDB background upload queue
    ========================================================= */
 (function () {
   'use strict';
 
   /* ============================== CONFIG ============================== */
   const CONFIG = {
-    // 1) Paste your new SFC Apps Script Web App URL (ends with /exec) here.
-    //    Leave empty (or append ?mock=1) to run in DEMO mode with a local mock backend.
     API_URL: 'https://script.google.com/macros/s/AKfycbxIvT3Rdhof_dwxf3SPXPRj8CmStt8m7ztv5FPYfJLEpLopip9JMrWmdSmJvAlmqsaNHQ/exec',
 
-    TITLE: 'Singles For Christ, MOPH Cabanatuan - Christmas Party',
+    TITLE_MAIN: 'Singles for Christ - Cabanatuan',
+    TITLE_CHAPTER: 'MOPH Chapter',
+    TITLE_EVENT: 'Christmas Party 2026',
     DATE: 'December 12, 2026',
 
-    PRELOAD_MS: 3500,         // 3.5s circular loading screen (3-5 seconds window)
+    QUICK_EMOJIS: ['❤️', '😂', '👍', '🔥', '💯', '👏', '🙌', '🎄', '💙'],
+    DEFAULT_HASHTAGS: [
+      '#SFCChristmas2026',
+      '#MOPHCabanatuan',
+      '#SFCCabanatuan',
+      '#SFCFamily',
+      '#MerryChristmas',
+      '#ChristInUs',
+      '#Fellowship'
+    ],
+
+    PRELOAD_MS: 3500,         // 3.5s circular loading screen
     PAGE_SIZE: 10,            // posts per page ("Load More Memories")
     POLL_MS: 20000,           // live sync interval
     MAX_BATCH: 10,            // max photos in 1 single carousel post (Gallery)
     MAX_WIDTH: 1280,          // mobile-data friendly resize (~120-160 KB per photo)
     MAX_HEIGHT: 1600,         // safety cap for vertical portraits
     JPEG_QUALITY: 0.72,       // crisp on phone screens, ~3x smaller on 3G/LTE
-    PREVIEW_COMMENTS: 5,      // max 5 comments shown inline on the post; >5 opens Instagram bottom-sheet modal
-    ADMIN_TAPS: 5,            // taps on the title to open admin login
-    ADMIN_TAP_WINDOW: 2000    // ...within this many ms
-    // NOTE: the admin passcode ('sfc2026cab') lives in Code.gs only.
+    PREVIEW_COMMENTS: 5,      // max 5 comments shown inline on the post; >5 or 💬 opens modal
+    ADMIN_TAPS: 5,
+    ADMIN_TAP_WINDOW: 2000
   };
 
   const params = new URLSearchParams(location.search);
   const MOCK = !CONFIG.API_URL || params.get('mock') === '1';
 
   const K = {
-    guest: 'sfc_guest_v1',    // { firstName, lastName, nickname, displayName }
+    guest: 'sfc_guest_v1',
     likes: 'sfc_likes_v1',
+    commentLikes: 'sfc_comment_likes_v1',
+    commentLikeCounts: 'sfc_comment_like_counts_v1',
+    notifsRead: 'sfc_notifs_read_v1',
     entered: 'sfc_entered_v1',
     admin: 'sfc_admin_v1',
     demoNote: 'sfc_demo_note_v1'
@@ -99,6 +114,8 @@
     enter: $('#enterBtn'),
     feed: $('#feedView'),
     title: $('#galleryTitle'),
+    notifBtn: $('#notifBtn'),
+    notifBadge: $('#notifBadge'),
     info: $('#infoBtn'),
     logout: $('#logoutBtn'),
     adminBanner: $('#adminBanner'),
@@ -109,6 +126,7 @@
     galleryInput: $('#galleryInput'),
     filters: $('#filters'),
     guestChip: $('#guestChip'),
+    hashtagChip: $('#hashtagChip'),
     posts: $('#posts'),
     status: $('#feedStatus'),
     loadMore: $('#loadMoreBtn'),
@@ -143,6 +161,14 @@
   const liked = new Set(LS.get(K.likes, []));
   const saveLikes = () => LS.set(K.likes, Array.from(liked).slice(-2000));
 
+  const commentLiked = new Set(LS.get(K.commentLikes, []));
+  const saveCommentLikes = () => LS.set(K.commentLikes, Array.from(commentLiked).slice(-3000));
+  const localCommentCounts = LS.get(K.commentLikeCounts, {});
+  const saveLocalCommentCounts = () => LS.set(K.commentLikeCounts, localCommentCounts);
+
+  const readNotifIds = new Set(LS.get(K.notifsRead, []));
+  const saveReadNotifs = () => LS.set(K.notifsRead, Array.from(readNotifIds).slice(-2000));
+
   /* ============================== UTILITIES ============================== */
   const norm = s => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
   const cleanText = (s, max) => String(s || '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').replace(/[ \t]+/g, ' ').trim().slice(0, max);
@@ -168,6 +194,11 @@
     p.fileIds = fileIds;
     p.url = urls[0] || '';
     p.fileId = fileIds[0] || '';
+    (p.comments || []).forEach(c => {
+      const serverLikes = Number(c.likes) || 0;
+      const localLikes = Number(localCommentCounts[c.id]) || 0;
+      c.likes = Math.max(serverLikes, localLikes, commentLiked.has(c.id) ? 1 : 0);
+    });
     return p;
   }
 
@@ -198,7 +229,7 @@
     setTimeout(() => {
       t.classList.add('out');
       setTimeout(() => t.remove(), 260);
-    }, type === 'error' ? 4200 : 2600);
+    }, type === 'error' ? 4200 : 2800);
   }
 
   /* ============================== MODALS (no native dialogs) ============================== */
@@ -262,7 +293,7 @@
     }
   };
 
-  /* ============================== GUEST IDENTITY (Login from Sheets 'Guests' tab) ============================== */
+  /* ============================== GUEST IDENTITY ============================== */
   const Identity = {
     get guest() { return LS.get(K.guest, null); },
     get name() {
@@ -281,6 +312,7 @@
         displayName: nick ? nick : fullName
       };
       LS.set(K.guest, saved);
+      registerKnownGuest(saved);
       return saved;
     },
     async require() {
@@ -303,14 +335,7 @@
       el.loginLast.value = '';
       el.loginNick.value = '';
       el.loginError.textContent = '';
-      if (state.filter.type === 'mine') {
-        state.filter = { type: 'all', uploader: '' };
-        $$('.chip', el.filters).forEach(c => {
-          const on = c.dataset.filter === 'all';
-          c.classList.toggle('is-active', on);
-          c.setAttribute('aria-pressed', String(on));
-        });
-      }
+      if (state.filter.type !== 'all') setFilter('all');
       toast('Logged out');
       showLoginView();
     }
@@ -369,7 +394,7 @@
       : Api.get(action, data);
   }
 
-  /* ============================== STATE ============================== */
+  /* ============================== STATE, DIRECTORY & HASHTAGS ============================== */
   const state = {
     posts: new Map(),
     order: [],
@@ -382,16 +407,449 @@
     newestTs: 0,
     cSince: 0,
     skew: 0,
-    filter: { type: 'all', uploader: '' },
+    filter: { type: 'all', uploader: '', hashtag: '' },
     admin: SS.get(K.admin, ''),
     likeQueue: new Map(),
     likeBusy: new Map(),
+    commentLikeBusy: new Map(),
+    directory: new Map(),   // norm(displayName) -> { displayName, fullName, firstName, lastName, nickname }
+    hashtags: new Set(CONFIG.DEFAULT_HASHTAGS),
+    notifications: new Map(), // notifId -> { id, postId, commentId, actor, kind, text, ts }
     syncing: false,
     pollTimer: 0
   };
 
-  const filterUploader = () => (state.filter.type === 'all' ? '' : state.filter.uploader);
-  const matchesFilter = p => state.filter.type === 'all' || norm(p.name) === norm(state.filter.uploader);
+  function registerKnownGuest(g) {
+    if (!g) return;
+    const disp = cleanText(g.displayName || g.nickname || ((g.firstName || '') + ' ' + (g.lastName || '')), 50);
+    if (!disp) return;
+    const full = cleanText(g.fullName || ((g.firstName || '') + ' ' + (g.lastName || '')), 60) || disp;
+    const key = norm(disp);
+    const prev = state.directory.get(key) || {};
+    state.directory.set(key, {
+      displayName: disp,
+      fullName: full.length >= (prev.fullName || '').length ? full : prev.fullName,
+      firstName: g.firstName || prev.firstName || disp,
+      lastName: g.lastName || prev.lastName || '',
+      nickname: g.nickname || prev.nickname || ''
+    });
+  }
+
+  function harvestHashtagsAndUsersFromPost(p) {
+    if (!p) return;
+    if (p.name) registerKnownGuest({ displayName: p.name, fullName: p.name });
+    extractHashtags(p.caption).forEach(tag => state.hashtags.add(tag));
+    (p.comments || []).forEach(c => {
+      if (c.name) registerKnownGuest({ displayName: c.name, fullName: c.name });
+      extractHashtags(c.text).forEach(tag => state.hashtags.add(tag));
+    });
+  }
+
+  function extractHashtags(text) {
+    const out = [];
+    const re = /(?:^|\s)(#[a-zA-Z0-9_]{2,40})/g;
+    let m;
+    while ((m = re.exec(String(text || ''))) !== null) {
+      out.push(m[1]);
+    }
+    return out;
+  }
+
+  async function refreshGuestDirectory() {
+    try {
+      const res = await Api.get('guests', {});
+      (res.directory || []).forEach(registerKnownGuest);
+      (res.guests || []).forEach(name => registerKnownGuest({ displayName: name, fullName: name }));
+    } catch (e) { /* fallback uses known guests from posts/comments */ }
+  }
+
+  const filterUploader = () => ((state.filter.type === 'mine' || state.filter.type === 'guest') ? state.filter.uploader : '');
+
+  function postHasHashtag(p, tag) {
+    const target = norm(tag);
+    if (!target) return true;
+    const inCaption = extractHashtags(p.caption).some(t => norm(t) === target);
+    if (inCaption) return true;
+    return (p.comments || []).some(c => extractHashtags(c.text).some(t => norm(t) === target));
+  }
+
+  function matchesFilter(p) {
+    if (state.filter.type === 'all') return true;
+    if (state.filter.type === 'hashtag') return postHasHashtag(p, state.filter.hashtag);
+    return norm(p.name) === norm(state.filter.uploader);
+  }
+
+  /* ============================== RICH TEXT (@Mentions & #Hashtags) ============================== */
+  /**
+   * Parses text into DOM nodes with clickable @mentions and #hashtags (100% XSS-safe).
+   */
+  function renderRichText(text) {
+    const str = String(text || '');
+    if (!str) return [];
+
+    // Build regex that matches known multi-word @DisplayNames first, or single-word @handle, or #hashtag
+    const knownNames = Array.from(state.directory.values())
+      .map(g => g.displayName)
+      .concat(Array.from(state.directory.values()).map(g => g.fullName))
+      .filter(Boolean)
+      .sort((a, b) => b.length - a.length)
+      .map(s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+
+    const mentionPattern = knownNames.length
+      ? '@(?:' + knownNames.join('|') + '|[a-zA-Z0-9_.-]{2,35})'
+      : '@[a-zA-Z0-9_.-]{2,35}';
+    const tokenRe = new RegExp('(' + mentionPattern + '|#[a-zA-Z0-9_]{2,40})', 'gi');
+
+    const nodes = [];
+    let lastIdx = 0;
+    let m;
+    while ((m = tokenRe.exec(str)) !== null) {
+      if (m.index > lastIdx) {
+        nodes.push(document.createTextNode(str.slice(lastIdx, m.index)));
+      }
+      const token = m[0];
+      if (token[0] === '#') {
+        nodes.push(h('button', {
+          class: 'hashtag-link',
+          type: 'button',
+          text: token,
+          onclick: e => {
+            e.stopPropagation();
+            if (el.modalRoot.children.length) {
+              $$('.comments-sheet-close', el.modalRoot).forEach(b => b.click());
+            }
+            setFilter('hashtag', token);
+          }
+        }));
+      } else {
+        const rawMention = token.slice(1);
+        nodes.push(h('button', {
+          class: 'mention-link',
+          type: 'button',
+          text: token,
+          onclick: e => {
+            e.stopPropagation();
+            if (el.modalRoot.children.length) {
+              $$('.comments-sheet-close', el.modalRoot).forEach(b => b.click());
+            }
+            setFilter('guest', rawMention);
+          }
+        }));
+      }
+      lastIdx = tokenRe.lastIndex;
+    }
+    if (lastIdx < str.length) {
+      nodes.push(document.createTextNode(str.slice(lastIdx)));
+    }
+    return nodes;
+  }
+
+  /* ============================== '@' MENTION & '#' HASHTAG AUTOCOMPLETE ============================== */
+  function attachAutocomplete(inputEl, wrapEl, placement = 'above') {
+    const menu = h('div', {
+      class: 'suggest-menu' + (placement === 'below' ? ' below' : ''),
+      hidden: true,
+      role: 'listbox'
+    });
+    wrapEl.append(menu);
+
+    let activeItems = [];
+    let activeIdx = 0;
+    let currentTrigger = null; // { char: '@'|'#', startIdx, endIdx, query }
+
+    function findTrigger() {
+      const val = inputEl.value || '';
+      const pos = typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : val.length;
+      const before = val.slice(0, pos);
+      // Match @query or #query at start of string or after whitespace
+      const m = before.match(/(?:^|\s)([@#])([a-zA-Z0-9_.\s]{0,25})$/);
+      if (!m) return null;
+      const ch = m[1];
+      const q = m[2];
+      // For hashtags, do not allow spaces inside the query
+      if (ch === '#' && /\s/.test(q)) return null;
+      // For @mentions, allow at most 1 space (e.g. First Last)
+      if (ch === '@' && (q.match(/\s/g) || []).length > 1) return null;
+      const startIdx = before.length - q.length - 1;
+      return { char: ch, startIdx, endIdx: pos, query: norm(q) };
+    }
+
+    function hideMenu() {
+      menu.hidden = true;
+      menu.replaceChildren();
+      activeItems = [];
+      currentTrigger = null;
+    }
+
+    function applySuggestion(insertText) {
+      if (!currentTrigger) return;
+      const val = inputEl.value || '';
+      const prefix = val.slice(0, currentTrigger.startIdx);
+      const suffix = val.slice(currentTrigger.endIdx);
+      const nextVal = prefix + insertText + ' ' + suffix.replace(/^\s+/, '');
+      inputEl.value = nextVal;
+      const cursor = (prefix + insertText + ' ').length;
+      hideMenu();
+      inputEl.focus();
+      try { inputEl.setSelectionRange(cursor, cursor); } catch (e) {}
+      inputEl.dispatchEvent(new Event('input'));
+    }
+
+    function updateMenu() {
+      const trig = findTrigger();
+      if (!trig) {
+        hideMenu();
+        return;
+      }
+      currentTrigger = trig;
+      const q = trig.query;
+
+      if (trig.char === '@') {
+        const allGuests = Array.from(state.directory.values());
+        const matches = allGuests.filter(g => {
+          if (!q) return true;
+          return norm(g.displayName).includes(q) ||
+                 norm(g.fullName).includes(q) ||
+                 norm(g.firstName).includes(q) ||
+                 norm(g.lastName).includes(q);
+        }).slice(0, 6);
+
+        if (!matches.length) {
+          hideMenu();
+          return;
+        }
+        activeItems = matches.map(g => ({
+          insert: '@' + g.displayName,
+          el: h('button', {
+            class: 'suggest-item',
+            type: 'button',
+            onmousedown: e => { e.preventDefault(); applySuggestion('@' + g.displayName); },
+            onclick: e => { e.preventDefault(); applySuggestion('@' + g.displayName); }
+          },
+            avatar(g.displayName),
+            h('div', { class: 'suggest-item-main' },
+              h('strong', { text: '@' + g.displayName }),
+              g.fullName && norm(g.fullName) !== norm(g.displayName)
+                ? h('span', { text: g.fullName })
+                : null
+            )
+          )
+        }));
+      } else {
+        const allTags = Array.from(state.hashtags);
+        const matches = allTags.filter(t => !q || norm(t.slice(1)).includes(q)).slice(0, 6);
+        if (!matches.length) {
+          hideMenu();
+          return;
+        }
+        activeItems = matches.map(tag => ({
+          insert: tag,
+          el: h('button', {
+            class: 'suggest-item',
+            type: 'button',
+            onmousedown: e => { e.preventDefault(); applySuggestion(tag); },
+            onclick: e => { e.preventDefault(); applySuggestion(tag); }
+          },
+            h('span', { class: 'suggest-tag-icon', text: '#' }),
+            h('div', { class: 'suggest-item-main' }, h('strong', { text: tag }))
+          )
+        }));
+      }
+
+      activeIdx = 0;
+      menu.replaceChildren(...activeItems.map((it, i) => {
+        it.el.classList.toggle('is-active', i === 0);
+        return it.el;
+      }));
+      menu.hidden = false;
+    }
+
+    inputEl.addEventListener('input', updateMenu);
+    inputEl.addEventListener('click', updateMenu);
+    inputEl.addEventListener('keydown', e => {
+      if (menu.hidden || !activeItems.length) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        activeIdx = (activeIdx + (e.key === 'ArrowDown' ? 1 : activeItems.length - 1)) % activeItems.length;
+        activeItems.forEach((it, i) => it.el.classList.toggle('is-active', i === activeIdx));
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        applySuggestion(activeItems[activeIdx].insert);
+      } else if (e.key === 'Escape') {
+        hideMenu();
+      }
+    });
+    inputEl.addEventListener('blur', () => setTimeout(hideMenu, 180));
+  }
+
+  /* ============================== NOTIFICATIONS CENTER (🔔) ============================== */
+  const Notifications = (() => {
+    function isMentioningMe(text) {
+      const g = Identity.guest;
+      if (!g || !text) return false;
+      const lower = String(text).toLowerCase();
+      const candidates = [g.displayName, g.nickname, g.fullName, g.firstName]
+        .map(s => String(s || '').trim().toLowerCase())
+        .filter(s => s.length >= 2);
+      return candidates.some(c => lower.includes('@' + c));
+    }
+
+    function scanPosts(postsList, announceNew) {
+      const me = norm(Identity.name);
+      if (!me) return;
+      let newUnreadToast = null;
+
+      postsList.forEach(p => {
+        if (!p || p.status === 'Hidden') return;
+        const pAuthor = norm(p.name);
+
+        // 1. Someone @mentioned me in a post caption
+        if (pAuthor !== me && isMentioningMe(p.caption)) {
+          const nid = 'N_post_' + p.id;
+          if (!state.notifications.has(nid)) {
+            const item = {
+              id: nid,
+              postId: p.id,
+              commentId: '',
+              actor: p.name,
+              label: 'mentioned you in a photo caption',
+              preview: p.caption,
+              ts: p.ts
+            };
+            state.notifications.set(nid, item);
+            if (announceNew && !readNotifIds.has(nid)) newUnreadToast = item;
+          }
+        }
+
+        // 2. Check comments on this post
+        (p.comments || []).forEach(c => {
+          if (!c || c.status === 'Hidden' || c.pending) return;
+          const cAuthor = norm(c.name);
+          if (cAuthor === me) return;
+
+          const repliedToMe = c.replyTo && norm(c.replyTo) === me;
+          const mentionedMe = isMentioningMe(c.text);
+          const onMyPost = pAuthor === me;
+
+          if (repliedToMe || mentionedMe || onMyPost) {
+            const nid = 'N_c_' + c.id;
+            if (!state.notifications.has(nid)) {
+              const label = repliedToMe
+                ? 'replied to your comment'
+                : (mentionedMe ? 'mentioned you in a comment' : 'commented on your photo');
+              const item = {
+                id: nid,
+                postId: p.id,
+                commentId: c.id,
+                actor: c.name,
+                label,
+                preview: c.text,
+                ts: c.ts
+              };
+              state.notifications.set(nid, item);
+              if (announceNew && !readNotifIds.has(nid)) newUnreadToast = item;
+            }
+          }
+        });
+      });
+
+      updateBadge();
+      if (newUnreadToast) {
+        toast('🔔 ' + newUnreadToast.actor + ' ' + newUnreadToast.label);
+      }
+    }
+
+    function updateBadge() {
+      if (!el.notifBadge) return;
+      let unread = 0;
+      state.notifications.forEach(n => {
+        if (!readNotifIds.has(n.id)) unread++;
+      });
+      el.notifBadge.hidden = unread === 0;
+      el.notifBadge.textContent = unread > 9 ? '9+' : String(unread);
+    }
+
+    function openDrawer() {
+      const all = Array.from(state.notifications.values()).sort((a, b) => b.ts - a.ts);
+      const listEl = h('div', { class: 'notif-list' });
+      const markAllBtn = h('button', {
+        class: 'btn btn-ghost btn-xs',
+        type: 'button',
+        text: 'Mark all read',
+        onclick: () => {
+          all.forEach(n => readNotifIds.add(n.id));
+          saveReadNotifs();
+          updateBadge();
+          draw();
+        }
+      });
+
+      const m = Modal.open({
+        label: 'Notifications',
+        content: [
+          h('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px' },
+            h('h2', { style: 'margin:0;text-align:left', text: 'Notifications' }),
+            all.length ? markAllBtn : null
+          ),
+          h('p', { class: 'sub', style: 'text-align:left;margin-bottom:10px', text: 'Mentions, tags, and replies from our SFC family' }),
+          listEl,
+          h('div', { class: 'modal-actions' },
+            h('button', { class: 'btn btn-ghost btn-lg', type: 'button', text: 'Close', onclick: () => m.close(null) })
+          )
+        ]
+      });
+
+      function draw() {
+        listEl.replaceChildren();
+        if (!all.length) {
+          listEl.append(h('div', { class: 'guest-list' },
+            h('div', { class: 'none', text: 'No mentions or replies yet — tag a friend with @ in a comment!' })
+          ));
+          return;
+        }
+        all.forEach(n => {
+          const unread = !readNotifIds.has(n.id);
+          const row = h('button', {
+            class: 'notif-item' + (unread ? ' is-unread' : ''),
+            type: 'button',
+            onclick: () => {
+              readNotifIds.add(n.id);
+              saveReadNotifs();
+              updateBadge();
+              m.close(n);
+              jumpToPost(n.postId, !!n.commentId);
+            }
+          },
+            avatar(n.actor),
+            h('div', { class: 'notif-item-body' },
+              h('span', null, h('strong', { text: n.actor + ' ' }), n.label),
+              n.preview ? h('span', { class: 'notif-preview', text: '"' + n.preview + '"' }) : null
+            ),
+            h('time', { class: 'notif-item-time', text: relTime(n.ts) }),
+            unread ? h('span', { class: 'notif-dot', 'aria-label': 'Unread' }) : null
+          );
+          listEl.append(row);
+        });
+      }
+
+      draw();
+    }
+
+    function jumpToPost(postId, openComments) {
+      const entry = state.posts.get(postId);
+      if (!entry) {
+        if (state.filter.type !== 'all') setFilter('all');
+        return;
+      }
+      entry.el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      entry.el.classList.add('is-new');
+      if (openComments) {
+        setTimeout(() => openCommentsModal(entry), 280);
+      }
+    }
+
+    return { scanPosts, updateBadge, openDrawer };
+  })();
 
   /* ============================== SWIPEABLE CAROUSEL & FEED RENDERING ============================== */
   function buildSlideImg(src, fileId, alt, idx, onFirstRatio) {
@@ -516,9 +974,32 @@
     return media;
   }
 
+  /**
+   * Builds the 1-tap quick emoji comment bar (❤️ 😂 👍 🔥 💯 👏 🙌 🎄 💙).
+   * Tapping any emoji automatically posts that emoji as a comment!
+   */
+  function buildEmojiBar(entry, onAfterPost) {
+    const chips = CONFIG.QUICK_EMOJIS.map(em => h('button', {
+      class: 'emoji-chip',
+      type: 'button',
+      'aria-label': 'Comment ' + em,
+      text: em,
+      onclick: async () => {
+        await submitCommentText(entry, em, null, null, '');
+        if (onAfterPost) onAfterPost();
+      }
+    }));
+    return h('div', { class: 'emoji-bar' },
+      h('span', { class: 'emoji-bar-label', text: 'Quick react:' }),
+      chips
+    );
+  }
+
   function renderPost(p) {
     normalizePostMedia(p);
-    const entry = { data: p, expanded: false, refs: {} };
+    harvestHashtagsAndUsersFromPost(p);
+
+    const entry = { data: p, replyTo: '', refs: {} };
     const r = entry.refs;
 
     r.uploadBar = h('div', { class: 'post-upload-bar', hidden: !p._uploading });
@@ -546,11 +1027,9 @@
     r.likeBtn.addEventListener('click', () => { if (!entry.data._uploading) toggleLike(entry); });
 
     r.commentCount = h('span', { class: 'count' });
-    const commentBtn = h('button', { class: 'act', type: 'button', 'aria-label': 'Comment' }, icon('comment'), r.commentCount);
-    commentBtn.addEventListener('click', () => {
-      if ((entry.data.comments || []).length > CONFIG.PREVIEW_COMMENTS) openCommentsModal(entry);
-      else r.input.focus();
-    });
+    // Requirement 1: Pressing the comment icon on a post ALWAYS opens the Instagram-style Comments Modal (even when 0 comments!)
+    const commentBtn = h('button', { class: 'act comment-open-btn', type: 'button', 'aria-label': 'Open comments' }, icon('comment'), r.commentCount);
+    commentBtn.addEventListener('click', () => openCommentsModal(entry));
 
     const actions = h('div', { class: 'post-actions' }, r.likeBtn, commentBtn, h('span', { class: 'act-spacer' }));
     if (state.admin) {
@@ -559,19 +1038,61 @@
       actions.append(r.adminBtn);
     }
 
-    const caption = p.caption ? h('p', { class: 'post-caption' }, h('strong', { text: p.name }), p.caption) : null;
+    const caption = p.caption
+      ? h('p', { class: 'post-caption' }, h('strong', { text: p.name }), ...renderRichText(p.caption))
+      : null;
 
     r.comments = h('div', { class: 'comments' });
-    r.input = h('input', { type: 'text', maxlength: '500', placeholder: 'Add a comment…', 'aria-label': 'Add a comment', enterkeyhint: 'send', autocomplete: 'off' });
+
+    // Inline Quick Emoji Bar + Replying Banner + Comment Composer with @ / # Autocomplete
+    const emojiBar = buildEmojiBar(entry);
+    r.replyBarText = h('span');
+    r.replyBar = h('div', { class: 'replying-bar', hidden: true },
+      r.replyBarText,
+      h('button', {
+        class: 'replying-close',
+        type: 'button',
+        'aria-label': 'Cancel reply',
+        text: '✕',
+        onclick: () => setInlineReplyTo(entry, '')
+      })
+    );
+
+    r.input = h('input', {
+      type: 'text', maxlength: '500', placeholder: 'Add a comment… (use @ to mention, # for tags)',
+      'aria-label': 'Add a comment', enterkeyhint: 'send', autocomplete: 'off'
+    });
     r.send = h('button', { class: 'btn btn-primary btn-sm', type: 'submit', text: 'Post' });
     const form = h('form', { class: 'comment-form', novalidate: true }, r.input, r.send);
     form.addEventListener('submit', e => { e.preventDefault(); submitComment(entry); });
 
-    entry.el = h('article', { class: 'post', 'data-id': p.id }, r.uploadBar, head, media, actions, caption, r.comments, form);
+    const composerWrap = h('div', { class: 'composer-wrap' }, r.replyBar, form);
+    attachAutocomplete(r.input, composerWrap, 'above');
+
+    entry.el = h('article', { class: 'post', 'data-id': p.id },
+      r.uploadBar, head, media, actions, caption, r.comments, emojiBar, composerWrap
+    );
     updateLikeUI(entry);
     updateAdminUI(entry);
     renderComments(entry);
     return entry;
+  }
+
+  function setInlineReplyTo(entry, targetName) {
+    entry.replyTo = targetName || '';
+    const r = entry.refs;
+    if (!targetName) {
+      r.replyBar.hidden = true;
+      return;
+    }
+    r.replyBarText.textContent = 'Replying to ' + targetName;
+    r.replyBar.hidden = false;
+    const prefix = '@' + targetName + ' ';
+    if (!r.input.value.startsWith('@' + targetName)) {
+      r.input.value = prefix + r.input.value.replace(/^@[a-zA-Z0-9_.\s]+\s/, '');
+    }
+    r.input.focus();
+    try { r.input.setSelectionRange(r.input.value.length, r.input.value.length); } catch (e) {}
   }
 
   function updateUploadBarUI(entry, { uploading, label, pct, error, onRetry }) {
@@ -612,6 +1133,22 @@
     if (entry.refs.adminBtn) entry.refs.adminBtn.textContent = hidden ? 'Restore' : 'Hide / Delete';
   }
 
+  function buildCommentLikeButton(entry, c) {
+    const isLiked = commentLiked.has(c.id);
+    const count = Math.max(0, Number(c.likes) || 0);
+    const btn = h('button', {
+      class: 'comment-like-btn' + (isLiked ? ' is-liked' : ''),
+      type: 'button',
+      'aria-pressed': String(isLiked),
+      'aria-label': (isLiked ? 'Unheart' : 'Heart') + ' comment by ' + c.name,
+      onclick: () => toggleCommentLike(entry, c, btn)
+    },
+      icon('heart'),
+      h('span', { class: 'c-like-count', text: count > 0 ? String(count) : '' })
+    );
+    return btn;
+  }
+
   function renderComments(entry) {
     const { data: p, refs: r } = entry;
     const list = p.comments || [];
@@ -627,7 +1164,20 @@
     }
     for (const c of show) {
       const row = h('div', { class: 'comment' + (c.pending ? ' is-pending' : ''), 'data-cid': c.id },
-        h('p', null, h('strong', { text: c.name + ': ' }), c.text));
+        h('div', { class: 'comment-main' },
+          h('p', null, h('strong', { text: c.name + ': ' }), ...renderRichText(c.text)),
+          h('div', { class: 'comment-sub' },
+            h('time', { text: relTime(c.ts) }),
+            !c.pending ? h('button', {
+              class: 'comment-reply-btn',
+              type: 'button',
+              text: 'Reply',
+              onclick: () => setInlineReplyTo(entry, c.name)
+            }) : null
+          )
+        ),
+        !c.pending ? buildCommentLikeButton(entry, c) : null
+      );
       if (state.admin && !c.pending) {
         row.append(h('button', {
           class: 'comment-x', type: 'button', 'aria-label': 'Hide comment by ' + c.name, text: '✕',
@@ -641,33 +1191,68 @@
   }
 
   /**
-   * Instagram-style bottom-sheet comments drawer when a post has > 5 comments.
+   * Instagram-style bottom-sheet comments drawer.
+   * Always opens when pressing the comment icon (even at 0 comments) or clicking "View all N comments".
    */
-  function openCommentsModal(entry) {
+  function openCommentsModal(entry, initialReplyName) {
+    let modalReplyTo = '';
     const titleEl = h('h2', { text: 'Comments' });
     const listEl = h('div', { class: 'comments-sheet-list' });
+
+    const replyTextEl = h('span');
+    const replyBarEl = h('div', { class: 'replying-bar', hidden: true },
+      replyTextEl,
+      h('button', {
+        class: 'replying-close',
+        type: 'button',
+        'aria-label': 'Cancel reply',
+        text: '✕',
+        onclick: () => setModalReply('')
+      })
+    );
+
     const inputEl = h('input', {
-      type: 'text', maxlength: '500', placeholder: 'Add a comment…',
+      type: 'text', maxlength: '500', placeholder: 'Add a comment… (use @ to mention, # for tags)',
       'aria-label': 'Add a comment', enterkeyhint: 'send', autocomplete: 'off', 'data-autofocus': true
     });
     const sendBtn = h('button', { class: 'btn btn-primary btn-sm', type: 'submit', text: 'Post' });
     const formEl = h('form', { class: 'comments-sheet-form', novalidate: true }, inputEl, sendBtn);
     const closeBtn = h('button', { class: 'comments-sheet-close', type: 'button', 'aria-label': 'Close comments', text: '✕' });
 
+    const emojiBar = buildEmojiBar(entry, () => drawList(true));
+    const footEl = h('div', { class: 'comments-sheet-foot composer-wrap' }, emojiBar, replyBarEl, formEl);
+    attachAutocomplete(inputEl, footEl, 'above');
+
     const headEl = h('div', { class: 'comments-sheet-head' }, titleEl, closeBtn);
     const m = Modal.open({
       label: 'Comments',
       sheetClass: 'comments-sheet',
-      content: [headEl, listEl, formEl]
+      content: [headEl, listEl, footEl]
     });
     closeBtn.addEventListener('click', () => m.close(null));
+
+    function setModalReply(targetName) {
+      modalReplyTo = targetName || '';
+      if (!modalReplyTo) {
+        replyBarEl.hidden = true;
+        return;
+      }
+      replyTextEl.textContent = 'Replying to ' + modalReplyTo;
+      replyBarEl.hidden = false;
+      const prefix = '@' + modalReplyTo + ' ';
+      if (!inputEl.value.startsWith('@' + modalReplyTo)) {
+        inputEl.value = prefix + inputEl.value.replace(/^@[a-zA-Z0-9_.\s]+\s/, '');
+      }
+      inputEl.focus();
+      try { inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length); } catch (e) {}
+    }
 
     function drawList(scrollToBottom) {
       const comments = entry.data.comments || [];
       titleEl.textContent = comments.length ? 'Comments (' + comments.length + ')' : 'Comments';
       listEl.replaceChildren();
       if (!comments.length) {
-        listEl.append(h('div', { class: 'comments-sheet-empty', text: 'No comments yet — start the conversation!' }));
+        listEl.append(h('div', { class: 'comments-sheet-empty', text: 'No comments yet — tap an emoji below or start the conversation!' }));
         return;
       }
       for (const c of comments) {
@@ -678,8 +1263,17 @@
               h('strong', { text: c.name }),
               h('time', { text: relTime(c.ts) })
             ),
-            h('p', { class: 'ig-comment-text', text: c.text })
-          )
+            h('p', { class: 'ig-comment-text' }, ...renderRichText(c.text)),
+            !c.pending ? h('div', { class: 'ig-comment-actions' },
+              h('button', {
+                class: 'comment-reply-btn',
+                type: 'button',
+                text: 'Reply',
+                onclick: () => setModalReply(c.name)
+              })
+            ) : null
+          ),
+          !c.pending ? buildCommentLikeButton(entry, c) : null
         );
         if (state.admin && !c.pending) {
           row.append(h('button', {
@@ -697,21 +1291,25 @@
     entry.modalRefresh = () => drawList(false);
     m.result.then(() => { entry.modalRefresh = null; });
     drawList(true);
+    if (initialReplyName) setModalReply(initialReplyName);
 
     formEl.addEventListener('submit', async e => {
       e.preventDefault();
       const text = cleanText(inputEl.value, 500);
       if (!text) { inputEl.focus(); return; }
+      const rTo = modalReplyTo;
       inputEl.value = '';
+      setModalReply('');
       await submitCommentText(entry, text, sendBtn, failedText => {
         if (!inputEl.value) inputEl.value = failedText;
-      });
+      }, rTo);
       drawList(true);
     });
   }
 
   function addPost(p, where, isNew) {
     normalizePostMedia(p);
+    harvestHashtagsAndUsersFromPost(p);
     if (state.posts.has(p.id)) return state.posts.get(p.id);
     p.comments = p.comments || [];
     const entry = renderPost(p);
@@ -757,11 +1355,14 @@
         h('p', { text: error }),
         h('button', { class: 'btn btn-primary', type: 'button', text: 'Try Again', onclick: () => loadFeed(true) })));
     } else if (!state.order.length && state.loadedOnce) {
-      const who = state.filter.type === 'all' ? '' : state.filter.uploader;
+      const isTag = state.filter.type === 'hashtag';
+      const who = isTag ? state.filter.hashtag : (state.filter.type === 'all' ? '' : state.filter.uploader);
       el.status.append(h('div', { class: 'empty' },
-        h('h2', { text: who ? 'No photos from ' + who + ' yet' : 'No party memories yet' }),
-        h('p', { text: who ? 'Check back soon!' : 'Be the first to share a moment from tonight 💙' }),
-        h('button', { class: 'btn btn-primary', type: 'button', text: '📷 Share a Photo', onclick: () => startCapture('gallery') })));
+        h('h2', { text: who ? (isTag ? 'No posts tagged ' + who : 'No photos from ' + who + ' yet') : 'No party memories yet' }),
+        h('p', { text: who ? 'Try clearing the filter or share a photo with ' + who + '!' : 'Be the first to share a moment from tonight 💙' }),
+        who
+          ? h('button', { class: 'btn btn-outline', type: 'button', text: 'Show All Photos', onclick: () => setFilter('all') })
+          : h('button', { class: 'btn btn-primary', type: 'button', text: '📷 Share a Photo', onclick: () => startCapture('gallery') })));
     }
     el.loadMore.hidden = !state.hasMore || !state.order.length;
     el.feedEnd.hidden = state.hasMore || state.order.length < CONFIG.PAGE_SIZE;
@@ -793,7 +1394,10 @@
     state.loading = true;
     setBusy(el.loadMore, true, 'Loading…');
     try {
-      const q = { limit: CONFIG.PAGE_SIZE, uploader: filterUploader() || undefined };
+      const q = {
+        limit: state.filter.type === 'hashtag' ? 30 : CONFIG.PAGE_SIZE,
+        uploader: filterUploader() || undefined
+      };
       const lastId = state.order.filter(id => !state.posts.get(id)?.data?._uploading).pop();
       if (!reset && lastId) {
         const last = state.posts.get(lastId).data;
@@ -808,8 +1412,16 @@
         state.newestTs = data.posts.length ? 0 : (data.serverTime || Date.now()) - 60000;
         UploadQueue.renderActiveCards();
       }
-      data.posts.forEach(p => addPost(p, 'append'));
-      state.hasMore = !!data.hasMore;
+      const allFetched = data.posts || [];
+      allFetched.forEach(harvestHashtagsAndUsersFromPost);
+      Notifications.scanPosts(allFetched, false);
+
+      const visible = state.filter.type === 'hashtag'
+        ? allFetched.filter(p => postHasHashtag(p, state.filter.hashtag))
+        : allFetched;
+      visible.forEach(p => addPost(p, 'append'));
+
+      state.hasMore = state.filter.type === 'hashtag' ? false : !!data.hasMore;
       state.loadedOnce = true;
       renderStatus();
     } catch (err) {
@@ -876,29 +1488,50 @@
 
       const touched = new Set();
       const hiddenC = new Set(data.hiddenComments || []);
+      const commentLikesMap = data.commentLikes || {};
       state.posts.forEach(entry => {
         const before = entry.data.comments.length;
         entry.data.comments = entry.data.comments.filter(c => !hiddenC.has(c.id));
         if (entry.data.comments.length !== before) touched.add(entry);
+        entry.data.comments.forEach(c => {
+          if (commentLikesMap[c.id] !== undefined && !state.commentLikeBusy.get(c.id)) {
+            const nextLikes = Math.max(Number(commentLikesMap[c.id]) || 0, Number(localCommentCounts[c.id]) || 0);
+            if (c.likes !== nextLikes) {
+              c.likes = nextLikes;
+              touched.add(entry);
+            }
+          }
+        });
       });
       (data.comments || []).forEach(c => {
         const entry = state.posts.get(c.postId);
         if (!entry || entry.data.comments.some(x => x.id === c.id)) return;
+        c.likes = Math.max(Number(c.likes) || 0, Number(localCommentCounts[c.id]) || 0);
         entry.data.comments.push(c);
         entry.data.comments.sort((a, b) => a.ts - b.ts);
+        harvestHashtagsAndUsersFromPost(entry.data);
         touched.add(entry);
       });
       touched.forEach(renderComments);
 
+      // Check notifications on synced posts & comments
+      Notifications.scanPosts(Array.from(state.posts.values()).map(e => e.data), true);
+
       if (data.newCount > (data.fresh || []).length) state.needsReload = true;
       const fresh = (data.fresh || []).filter(p => !state.posts.has(p.id) && !state.pending.some(x => x.id === p.id));
-      fresh.forEach(p => { state.newestTs = Math.max(state.newestTs, p.ts); });
-      if (fresh.length) {
+      fresh.forEach(p => {
+        state.newestTs = Math.max(state.newestTs, p.ts);
+        harvestHashtagsAndUsersFromPost(p);
+      });
+      Notifications.scanPosts(fresh, true);
+
+      const matchingFresh = fresh.filter(matchesFilter);
+      if (matchingFresh.length) {
         if (isNearTop() && !state.needsReload) {
-          fresh.slice().reverse().forEach(p => addPost(p, 'prepend', true));
+          matchingFresh.slice().reverse().forEach(p => addPost(p, 'prepend', true));
           renderStatus();
         } else {
-          state.pending = fresh.concat(state.pending);
+          state.pending = matchingFresh.concat(state.pending);
         }
       }
       updatePill();
@@ -927,7 +1560,7 @@
     updatePill();
   }
 
-  /* ============================== LIKES ============================== */
+  /* ============================== POST LIKES & COMMENT LIKES ============================== */
   function toggleLike(entry) {
     const id = entry.data.id;
     const on = !liked.has(id);
@@ -966,30 +1599,85 @@
     state.likeQueue.set(id, next);
   }
 
+  async function toggleCommentLike(entry, c, btnEl) {
+    const cid = c.id;
+    const on = !commentLiked.has(cid);
+    const delta = on ? 1 : -1;
+
+    if (on) commentLiked.add(cid); else commentLiked.delete(cid);
+    saveCommentLikes();
+    c.likes = Math.max(0, (Number(c.likes) || 0) + delta);
+    localCommentCounts[cid] = c.likes;
+    saveLocalCommentCounts();
+
+    if (btnEl && on) {
+      btnEl.classList.add('pop');
+    }
+    renderComments(entry);
+
+    state.commentLikeBusy.set(cid, true);
+    try {
+      const res = await Api.post('likeComment', { commentId: cid, delta });
+      if (res && typeof res.likes === 'number') {
+        c.likes = res.likes;
+        localCommentCounts[cid] = c.likes;
+        saveLocalCommentCounts();
+        renderComments(entry);
+      }
+    } catch (err) {
+      // If backend hasn't been redeployed to v4 yet ("Unknown action"), keep the local optimistic like seamlessly!
+      if (!/Unknown action/i.test(err.message || '')) {
+        if (on) commentLiked.delete(cid); else commentLiked.add(cid);
+        saveCommentLikes();
+        c.likes = Math.max(0, (Number(c.likes) || 0) - delta);
+        localCommentCounts[cid] = c.likes;
+        saveLocalCommentCounts();
+        renderComments(entry);
+      }
+    } finally {
+      state.commentLikeBusy.delete(cid);
+    }
+  }
+
   /* ============================== COMMENTS ============================== */
   async function submitComment(entry) {
     const text = cleanText(entry.refs.input.value, 500);
     if (!text) { entry.refs.input.focus(); return; }
+    const replyTo = entry.replyTo || '';
     entry.refs.input.value = '';
+    setInlineReplyTo(entry, '');
     await submitCommentText(entry, text, entry.refs.send, failedText => {
       if (!entry.refs.input.value) entry.refs.input.value = failedText;
-    });
+    }, replyTo);
   }
 
-  async function submitCommentText(entry, text, btnEl, onRestoreInput) {
+  async function submitCommentText(entry, text, btnEl, onRestoreInput, replyTo) {
     if (entry.data._uploading) { toast('Wait a moment for the photo upload to finish'); return; }
     const name = await Identity.require();
     if (!name) return;
 
-    const temp = { id: 'tmp' + Date.now(), postId: entry.data.id, ts: Date.now() + state.skew, name, text, pending: true };
+    const temp = {
+      id: 'tmp' + Date.now(),
+      postId: entry.data.id,
+      ts: Date.now() + state.skew,
+      name,
+      text,
+      likes: 0,
+      replyTo: replyTo || '',
+      pending: true
+    };
     entry.data.comments.push(temp);
+    extractHashtags(text).forEach(tag => state.hashtags.add(tag));
     renderComments(entry);
     if (btnEl) btnEl.disabled = true;
     try {
-      const c = await Api.post('comment', { postId: entry.data.id, name, text });
+      const c = await Api.post('comment', { postId: entry.data.id, name, text, replyTo: replyTo || '' });
+      c.likes = Number(c.likes) || 0;
+      c.replyTo = c.replyTo || replyTo || '';
       const i = entry.data.comments.indexOf(temp);
       if (entry.data.comments.some(x => x.id === c.id)) entry.data.comments.splice(i, 1);
       else if (i >= 0) entry.data.comments[i] = c;
+      Notifications.scanPosts([entry.data], false);
     } catch (err) {
       entry.data.comments = entry.data.comments.filter(x => x !== temp);
       if (onRestoreInput) onRestoreInput(text);
@@ -1260,6 +1948,7 @@
       await dbDelete(job.id);
 
       normalizePostMedia(serverPost);
+      harvestHashtagsAndUsersFromPost(serverPost);
       state.newestTs = Math.max(state.newestTs, serverPost.ts || job.ts);
 
       const entry = state.posts.get(job.id);
@@ -1348,7 +2037,7 @@
     };
   })();
 
-  /* ============================== CAPTURE / UPLOAD FLOW ============================== */
+  /* ============================== CAPTURE / UPLOAD FLOW (with @Mention & #Hashtag Autocomplete) ============================== */
   let addMoreInput = null;
 
   async function startCapture(kind) {
@@ -1378,9 +2067,16 @@
     const titleEl = h('h2');
     const subEl = h('p', { class: 'sub' });
     const grid = h('div', { class: 'preview-grid' });
-    const caption = h('textarea', { class: 'field', rows: '2', maxlength: '300', placeholder: 'Add a caption (optional)', 'aria-label': 'Caption' });
+    const caption = h('textarea', {
+      class: 'field', rows: '2', maxlength: '300',
+      placeholder: 'Write a caption… (type @ to mention friends, # for hashtags)',
+      'aria-label': 'Caption'
+    });
     const counter = h('p', { class: 'field-hint', text: '0/300' });
     caption.addEventListener('input', () => { counter.textContent = caption.value.length + '/300'; });
+
+    const captionWrap = h('div', { class: 'composer-wrap' }, caption);
+    attachAutocomplete(caption, captionWrap, 'above');
 
     const cancelBtn = h('button', { class: 'btn btn-ghost btn-lg', type: 'button', text: 'Cancel' });
     const shareBtn = h('button', { class: 'btn btn-primary btn-lg', type: 'button' });
@@ -1451,7 +2147,7 @@
         titleEl,
         subEl,
         grid,
-        caption,
+        captionWrap,
         counter,
         h('div', { class: 'modal-actions' }, cancelBtn, shareBtn)
       ]
@@ -1480,7 +2176,7 @@
     });
   }
 
-  /* ============================== FILTERS ============================== */
+  /* ============================== FILTERS (All, Mine, Guest, Hashtag) ============================== */
   async function onFilterClick(type) {
     if (type === 'mine') {
       const name = await Identity.require();
@@ -1489,19 +2185,33 @@
     } else if (type === 'guest') {
       const name = await pickGuest();
       if (name) setFilter('guest', name);
+    } else if (type === 'hashtag') {
+      setFilter('all');
     } else {
       setFilter('all');
     }
   }
 
-  function setFilter(type, uploader) {
-    state.filter = { type, uploader: type === 'mine' ? Identity.name : (uploader || '') };
+  function setFilter(type, value) {
+    state.filter = {
+      type,
+      uploader: type === 'mine' ? Identity.name : (type === 'guest' ? (value || '') : ''),
+      hashtag: type === 'hashtag' ? (value || '') : ''
+    };
     $$('.chip', el.filters).forEach(c => {
       const on = c.dataset.filter === type;
       c.classList.toggle('is-active', on);
       c.setAttribute('aria-pressed', String(on));
     });
     el.guestChip.textContent = type === 'guest' ? state.filter.uploader + ' ▾' : 'By Guest ▾';
+    if (el.hashtagChip) {
+      if (type === 'hashtag' && state.filter.hashtag) {
+        el.hashtagChip.hidden = false;
+        el.hashtagChip.textContent = state.filter.hashtag + ' ✕';
+      } else {
+        el.hashtagChip.hidden = true;
+      }
+    }
     window.scrollTo({ top: 0 });
     loadFeed(true);
   }
@@ -1530,8 +2240,11 @@
       shown.forEach(g => list.append(h('button', { type: 'button', onclick: () => m.close(g) }, avatar(g), h('span', { text: g }))));
     };
     search.addEventListener('input', draw);
-    Api.get('guests', {}).then(d => { guests = d.guests || []; draw(); })
-      .catch(err => { list.replaceChildren(h('div', { class: 'none', text: err.message })); });
+    Api.get('guests', {}).then(d => {
+      guests = d.guests || [];
+      (d.directory || []).forEach(registerKnownGuest);
+      draw();
+    }).catch(err => { list.replaceChildren(h('div', { class: 'none', text: err.message })); });
     return m.result;
   }
 
@@ -1671,6 +2384,7 @@
     showOnlyView(el.feed);
     window.scrollTo(0, feedScroll);
     if (!state.loadedOnce && !state.loading) loadFeed(true);
+    Notifications.scanPosts(Array.from(state.posts.values()).map(e => e.data), false);
     startPolling();
     updatePill();
     if (params.get('admin') === 'true' && !state.admin) {
@@ -1704,6 +2418,7 @@
     try {
       const res = await Api.post('login', { firstName, lastName, nickname });
       const saved = Identity.set(res);
+      Notifications.scanPosts(Array.from(state.posts.values()).map(e => e.data), false);
       toast('Welcome, ' + saved.displayName + '! 💙');
       showWelcome();
     } catch (err) {
@@ -1714,18 +2429,14 @@
     }
   }
 
-  /**
-   * Runs the 3–5s modern circular orbital preloader while preloading the SFC logo,
-   * Google Fonts, and the initial feed in parallel.
-   */
   function runCircularPreloader() {
     const duration = CONFIG.PRELOAD_MS;
-    const circumference = 2 * Math.PI * 66; // r=66 -> 414.69
+    const circumference = 2 * Math.PI * 66;
     const start = performance.now();
 
-    // Start preloading resources in parallel
     const preloadAssets = Promise.allSettled([
       loadFeed(true),
+      refreshGuestDirectory(),
       document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve(),
       loadImage('assets/sfc-logo.png')
     ]);
@@ -1733,7 +2444,6 @@
     return new Promise(resolve => {
       function tick(now) {
         const elapsed = Math.min(duration, Math.max(0, now - start));
-        // Smooth ease-out curve for the circular progress ring
         const t = elapsed / duration;
         const eased = 1 - Math.pow(1 - t, 2.2);
         const pct = Math.min(100, Math.round(eased * 100));
@@ -1764,7 +2474,7 @@
 
   /* ============================== MOCK BACKEND (demo mode) ============================== */
   const Mock = (() => {
-    const KEY = 'sfc_mock_v1';
+    const KEY = 'sfc_mock_v2';
     const PASS = 'sfc2026cab';
     const DEFAULT_GUESTS = [
       { firstName: 'Eron', lastName: 'Cuartero', nickname: 'Eron' },
@@ -1779,16 +2489,16 @@
     ];
     const NAMES = ['Eron', 'JDC', 'Maria Santos', 'Sofi', 'Pao', 'Bea Villanueva', 'Caloy', 'Miks', 'Gab'];
     const CAPTIONS = [
-      'Merry Christmas SFC MOPH Cabanatuan! 🎄💙',
-      'Swipe to see our chapter shots! ✨',
+      'Merry Christmas @Eron and our SFC family! #SFCChristmas2026 #MOPHCabanatuan 🎄💙',
+      'Swipe to see our chapter shots! #SFCFamily ✨',
       '',
-      'Praised be Jesus and Mary! 🙌',
-      'Exchange gift time! 🎁',
+      'Praised be Jesus and Mary! 🙌 #ChristInUs',
+      'Exchange gift time with @JDC and @Sofi! 🎁 #MerryChristmas',
       '',
-      'SFC family forever 💙',
-      'Worship and fellowship tonight!',
+      'SFC family forever 💙 #SFCCabanatuan',
+      'Worship and fellowship tonight! #Fellowship',
       '',
-      'Best Christmas party!',
+      'Best Christmas party! #SFCChristmas2026',
       'So grateful for this community 😭💙',
       ''
     ];
@@ -1819,9 +2529,19 @@
           ? [img(i, 'SFC Fellowship · Shot 1'), img(i + 2, 'SFC Fellowship · Shot 2'), img(i + 4, 'SFC Fellowship · Shot 3')]
           : [img(i)];
         posts.push({ id: pid, ts, name: NAMES[i % NAMES.length], caption: CAPTIONS[i % CAPTIONS.length], url: urls[0], urls, fileId: '', fileIds: urls.map(() => ''), likes: (i * 7) % 23, status: 'Active' });
-        const nc = i === 0 ? 7 : (i % 4);
+        // Post #0 has 0 comments so testing 0-comment modal works right out of the box; Post #1 has 7 comments
+        const nc = i === 0 ? 0 : (i === 1 ? 7 : (i % 4));
         for (let j = 0; j < nc; j++) {
-          comments.push({ id: 'Cdemo' + i + '_' + j, postId: pid, ts: ts + (j + 1) * 45000, name: NAMES[(i + j + 2) % NAMES.length], text: ['Merry Christmas! 🎄💙', 'Love this!', 'God bless SFC Cabanatuan!', 'Awesome shot! ✨', 'Praised be Jesus and Mary!', 'See you all at the exchange gift! 🎁', 'Best chapter Christmas party ever! 💙'][(i + j) % 7], status: 'Active' });
+          comments.push({
+            id: 'Cdemo' + i + '_' + j,
+            postId: pid,
+            ts: ts + (j + 1) * 45000,
+            name: NAMES[(i + j + 2) % NAMES.length],
+            text: ['@Eron Merry Christmas! 🎄💙', 'Love this! #SFCChristmas2026', 'God bless SFC Cabanatuan!', 'Awesome shot! ✨', 'Praised be Jesus and Mary!', 'See you all at the exchange gift! 🎁', 'Best chapter Christmas party ever! 💙'][(i + j) % 7],
+            status: 'Active',
+            likes: j % 3,
+            replyTo: j === 0 ? 'Eron' : ''
+          });
         }
       }
       return { guests: DEFAULT_GUESTS, posts, comments };
@@ -1845,13 +2565,13 @@
 
     const cmp = (a, b) => (b.ts - a.ts) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
     const withComments = list => list.map(p => Object.assign({}, normalizePostMedia(p), {
-      comments: db.comments.filter(c => c.postId === p.id && c.status !== 'Hidden').sort((a, b) => a.ts - b.ts)
+      comments: db.comments.filter(c => c.postId === p.id && c.status !== 'Hidden').map(c => Object.assign({}, c)).sort((a, b) => a.ts - b.ts)
     }));
     const isAdmin = pass => pass === PASS;
     const requireAdmin = pass => { if (!isAdmin(pass)) throw new ApiError('Incorrect passcode'); };
 
     async function handle(action, b) {
-      await sleep(action === 'uploadMedia' ? 300 : 160);
+      await sleep(action === 'uploadMedia' ? 260 : 140);
       const now = Date.now();
       const admin = isAdmin(b.pass);
       switch (action) {
@@ -1893,10 +2613,13 @@
           fresh.sort(cmp);
           const likes = {};
           db.posts.forEach(p => { likes[p.id] = p.likes; });
+          const commentLikes = {};
+          db.comments.forEach(c => { commentLikes[c.id] = c.likes || 0; });
           return {
             newCount: fresh.length,
             fresh: withComments(fresh.slice(0, 20)),
             likes,
+            commentLikes,
             comments: db.comments.filter(c => c.status !== 'Hidden' && c.ts > Number(b.cSince || 0)),
             hiddenPosts: db.posts.filter(p => p.status === 'Hidden').map(p => p.id),
             hiddenComments: db.comments.filter(c => c.status === 'Hidden').map(c => c.id),
@@ -1906,7 +2629,20 @@
         case 'guests': {
           const seen = new Map();
           db.posts.filter(p => p.status !== 'Hidden').forEach(p => { if (!seen.has(norm(p.name))) seen.set(norm(p.name), p.name); });
-          return { guests: Array.from(seen.values()).sort((x, y) => x.localeCompare(y)) };
+          const directory = db.guests.map(g => {
+            const fullName = (g.firstName + ' ' + g.lastName).trim();
+            return {
+              firstName: g.firstName,
+              lastName: g.lastName,
+              nickname: g.nickname || '',
+              fullName,
+              displayName: g.nickname ? g.nickname : fullName
+            };
+          });
+          return {
+            guests: Array.from(seen.values()).sort((x, y) => x.localeCompare(y)),
+            directory
+          };
         }
         case 'uploadMedia': {
           const fid = id('F');
@@ -1956,9 +2692,16 @@
         }
         case 'comment': {
           if (!b.text) throw new ApiError('Comment is empty');
-          const c = { id: id('C'), postId: b.postId, ts: now, name: b.name, text: b.text, status: 'Active' };
+          const c = { id: id('C'), postId: b.postId, ts: now, name: b.name, text: b.text, status: 'Active', likes: 0, replyTo: b.replyTo || '' };
           db.comments.push(c); save();
-          return c;
+          return Object.assign({}, c);
+        }
+        case 'likeComment': {
+          const c = db.comments.find(x => x.id === b.commentId);
+          if (!c) throw new ApiError('Comment not found');
+          c.likes = Math.max(0, (Number(c.likes) || 0) + (b.delta > 0 ? 1 : -1));
+          save();
+          return { commentId: c.id, likes: c.likes };
         }
         case 'adminVerify': requireAdmin(b.pass); return { ok: true };
         case 'setPostStatus': {
@@ -1980,30 +2723,37 @@
     }
 
     const hooks = {
-      addPost(name) {
+      addPost(name, caption) {
         const i = db.posts.length;
         const u = img(i);
-        db.posts.push({ id: id('P'), ts: Date.now(), name: name || NAMES[i % NAMES.length], caption: 'Fresh from the SFC Christmas Party! 🎄', url: u, urls: [u], fileId: '', fileIds: [''], likes: 0, status: 'Active' });
+        db.posts.push({ id: id('P'), ts: Date.now(), name: name || NAMES[i % NAMES.length], caption: caption || 'Fresh from the SFC Christmas Party! 🎄', url: u, urls: [u], fileId: '', fileIds: [''], likes: 0, status: 'Active' });
         save();
       },
       syncNow: () => sync(),
       reset() { LS.del(KEY); location.reload(); }
     };
 
-    return { handle, hooks };
+    return { handle, hooks, DEFAULT_GUESTS };
   })();
 
   /* ============================== BOOT ============================== */
   async function boot() {
-    $$('[data-title]').forEach(n => { n.textContent = CONFIG.TITLE; });
+    $$('[data-title-main]').forEach(n => { n.textContent = CONFIG.TITLE_MAIN; });
+    $$('[data-title-chapter]').forEach(n => { n.textContent = CONFIG.TITLE_CHAPTER; });
+    $$('[data-title-event]').forEach(n => { n.textContent = CONFIG.TITLE_EVENT; });
     $$('[data-date]').forEach(n => { n.textContent = CONFIG.DATE; });
-    document.title = CONFIG.TITLE;
+    document.title = CONFIG.TITLE_MAIN + ' · ' + CONFIG.TITLE_CHAPTER + ' · ' + CONFIG.TITLE_EVENT;
+
+    // Seed default known guests into @mention directory
+    (Mock.DEFAULT_GUESTS || []).forEach(registerKnownGuest);
+    if (Identity.guest) registerKnownGuest(Identity.guest);
 
     if (state.admin) { document.body.classList.add('is-admin'); el.adminBanner.hidden = false; }
 
     el.loginForm.addEventListener('submit', onLoginSubmit);
     el.enter.addEventListener('click', enterFeed);
     el.info.addEventListener('click', showWelcome);
+    if (el.notifBtn) el.notifBtn.addEventListener('click', () => Notifications.openDrawer());
     if (el.logout) el.logout.addEventListener('click', () => Identity.logout());
     el.title.addEventListener('click', onTitleTap);
     el.adminExit.addEventListener('click', () => exitAdmin());
@@ -2046,12 +2796,10 @@
     window.addEventListener('beforeunload', e => { if (UploadQueue.hasActive()) { e.preventDefault(); e.returnValue = ''; } });
     setInterval(refreshTimes, 60000);
 
-    // 1. Always show the 3-5s Modern Circular Preloader while preloading assets & initial feed
     showOnlyView(el.loader);
     await runCircularPreloader();
     UploadQueue.restoreFromDisk();
 
-    // 2. Route to Login if not logged in yet, or Welcome/Feed if already logged in
     if (!Identity.guest) {
       showLoginView();
     } else if (SS.get(K.entered, false)) {

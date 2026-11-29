@@ -146,20 +146,34 @@
       color: var(--blue);
       margin: 2px 0 6px;
     }
-    .card-title {
+    .card-title-main {
       font-family: var(--heading);
-      font-size: 17px;
-      font-weight: 700;
-      line-height: 1.28;
+      font-size: 18px;
+      font-weight: 800;
+      line-height: 1.2;
       margin: 0;
       color: var(--ink);
-      max-width: 260px;
+    }
+    .card-title-chapter {
+      font-family: var(--heading);
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--blue);
+      margin: 3px 0 0;
+      letter-spacing: .04em;
+    }
+    .card-title-event {
+      font-family: var(--heading);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink);
+      margin: 3px 0 0;
     }
     .card-date {
-      font-size: 12.5px;
+      font-size: 12px;
       font-weight: 500;
       color: var(--muted);
-      margin: 4px 0 14px;
+      margin: 2px 0 14px;
     }
     .qr-box {
       padding: 12px;
@@ -489,9 +503,17 @@
       eye.className = 'card-eyebrow';
       eye.textContent = 'Official Photo Gallery';
 
-      const title = document.createElement('h2');
-      title.className = 'card-title';
-      title.textContent = 'Singles For Christ, MOPH Cabanatuan - Christmas Party';
+      const titleMain = document.createElement('h2');
+      titleMain.className = 'card-title-main';
+      titleMain.textContent = 'Singles for Christ - Cabanatuan';
+
+      const titleChapter = document.createElement('p');
+      titleChapter.className = 'card-title-chapter';
+      titleChapter.textContent = 'MOPH Chapter';
+
+      const titleEvent = document.createElement('p');
+      titleEvent.className = 'card-title-event';
+      titleEvent.textContent = 'Christmas Party 2026';
 
       const date = document.createElement('p');
       date.className = 'card-date';
@@ -511,7 +533,7 @@
       steps.className = 'card-steps';
       steps.textContent = 'Enter your First & Last Name to check in, snap or upload party photos, and heart your favorites!';
 
-      inner.append(logo, eye, title, date, qrBox, cta, steps);
+      inner.append(logo, eye, titleMain, titleChapter, titleEvent, date, qrBox, cta, steps);
 
       const actions = document.createElement('div');
       actions.className = 'card-actions';
