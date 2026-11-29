@@ -52,6 +52,7 @@
 
   const K = {
     guest: 'sfc_guest_v1',
+    directory: 'sfc_guests_tab_dir_v1',
     likes: 'sfc_likes_v1',
     commentLikes: 'sfc_comment_likes_v1',
     commentLikeCounts: 'sfc_comment_like_counts_v1',
@@ -60,6 +61,50 @@
     admin: 'sfc_admin_v1',
     demoNote: 'sfc_demo_note_v1'
   };
+
+  // Initial snapshot of the Google Sheets 'Guests' tab (1mv-urZH7X8zmnMKxC0_jsvJsxV3eR4JZEZraK3VV3xs)
+  // Automatically replaced by the live 'Guests' tab fetch during the 3-5s circular loading screen.
+  const SHEETS_GUESTS_TAB_SNAPSHOT = [
+    { firstName: 'Eron', lastName: 'Cuartero', nickname: 'Wahfin' },
+    { firstName: 'Nikko', lastName: 'Feleo', nickname: '' },
+    { firstName: 'Kelly', lastName: 'Ando', nickname: '' },
+    { firstName: 'Czia Janesa', lastName: 'Sanchez', nickname: '' },
+    { firstName: 'Heilee Keithleen', lastName: 'Serrano', nickname: '' },
+    { firstName: 'Jesrael', lastName: 'Puno', nickname: '' },
+    { firstName: 'Christian Philip', lastName: 'Cucio', nickname: '' },
+    { firstName: 'Liane Ava', lastName: 'Leaño', nickname: '' },
+    { firstName: 'Elaine', lastName: 'Suarez', nickname: '' },
+    { firstName: 'Angelika Jhermyne', lastName: 'Rufo', nickname: '' },
+    { firstName: 'Francis Rogie', lastName: 'Cunanan', nickname: '' },
+    { firstName: 'Filip Carlo', lastName: 'Bolisay', nickname: '' },
+    { firstName: 'Hannah', lastName: 'Takano', nickname: '' },
+    { firstName: 'Maria Joshua', lastName: 'Tungala', nickname: '' },
+    { firstName: 'Roman', lastName: 'Pineda', nickname: '' },
+    { firstName: 'Katty', lastName: 'Capulong', nickname: '' },
+    { firstName: 'Stephen Angelo', lastName: 'Cabalang', nickname: '' },
+    { firstName: 'Rina Mariel', lastName: 'Guillermo', nickname: '' },
+    { firstName: 'Kristal', lastName: 'Salac', nickname: '' },
+    { firstName: 'Raven Leanne', lastName: 'Arma', nickname: '' },
+    { firstName: 'Hagia Sophia', lastName: 'Molina', nickname: '' },
+    { firstName: 'Ram', lastName: 'Ramos', nickname: '' },
+    { firstName: 'Bernadette', lastName: 'Trinidad', nickname: '' },
+    { firstName: 'Jay-Ar', lastName: 'Mina', nickname: '' },
+    { firstName: 'Mark Angelo', lastName: 'Buan', nickname: '' },
+    { firstName: 'Niña', lastName: 'San Pedro', nickname: '' },
+    { firstName: 'Nina', lastName: 'Valdez', nickname: '' },
+    { firstName: 'Leslie', lastName: 'Leano', nickname: '' },
+    { firstName: 'Marien Lian', lastName: 'Corpuz', nickname: '' },
+    { firstName: 'Jerome', lastName: 'Domingo', nickname: '' },
+    { firstName: 'Neo Arwen', lastName: 'De Guzman', nickname: '' },
+    { firstName: 'Diego', lastName: 'Vicente', nickname: '' },
+    { firstName: 'Lawrence Ray', lastName: 'Santos', nickname: '' },
+    { firstName: 'Queenie Thea', lastName: 'Saragpon', nickname: '' },
+    { firstName: 'Robert Angelo', lastName: 'Imperio', nickname: '' },
+    { firstName: 'Maria Charisma', lastName: 'Bolisay', nickname: '' },
+    { firstName: 'Jay', lastName: 'Cortez', nickname: '' },
+    { firstName: 'Mardie', lastName: 'Sarmiento', nickname: '' },
+    { firstName: 'Lloyd', lastName: 'Sarmiento', nickname: '' }
+  ];
 
   /* ============================== DOM HELPERS ============================== */
   const $ = (sel, root) => (root || document).querySelector(sel);
@@ -421,26 +466,37 @@
 
   function registerKnownGuest(g) {
     if (!g) return;
-    const disp = cleanText(g.displayName || g.nickname || ((g.firstName || '') + ' ' + (g.lastName || '')), 50);
-    if (!disp) return;
-    const full = cleanText(g.fullName || ((g.firstName || '') + ' ' + (g.lastName || '')), 60) || disp;
-    const key = norm(disp);
-    const prev = state.directory.get(key) || {};
+    const first = cleanText(g.firstName, 50);
+    const last = cleanText(g.lastName, 50);
+    const nick = cleanText(g.nickname, 40);
+    const full = cleanText(g.fullName || ((first + ' ' + last).trim()), 60);
+    const disp = cleanText(g.displayName || (nick ? nick : full), 50);
+    if (!disp && !full) return;
+    // Key by fullName (or displayName) so every row in the Guests tab has a unique entry
+    const key = norm(full || disp);
     state.directory.set(key, {
-      displayName: disp,
-      fullName: full.length >= (prev.fullName || '').length ? full : prev.fullName,
-      firstName: g.firstName || prev.firstName || disp,
-      lastName: g.lastName || prev.lastName || '',
-      nickname: g.nickname || prev.nickname || ''
+      displayName: disp || full,
+      fullName: full || disp,
+      firstName: first || disp,
+      lastName: last,
+      nickname: nick
     });
+  }
+
+  /**
+   * Replaces state.directory strictly with the rows from the Google Sheet 'Guests' tab.
+   */
+  function setGuestDirectory(list) {
+    if (!Array.isArray(list) || !list.length) return;
+    state.directory.clear();
+    list.forEach(registerKnownGuest);
+    LS.set(K.directory, Array.from(state.directory.values()));
   }
 
   function harvestHashtagsAndUsersFromPost(p) {
     if (!p) return;
-    if (p.name) registerKnownGuest({ displayName: p.name, fullName: p.name });
     extractHashtags(p.caption).forEach(tag => state.hashtags.add(tag));
     (p.comments || []).forEach(c => {
-      if (c.name) registerKnownGuest({ displayName: c.name, fullName: c.name });
       extractHashtags(c.text).forEach(tag => state.hashtags.add(tag));
     });
   }
@@ -458,9 +514,10 @@
   async function refreshGuestDirectory() {
     try {
       const res = await Api.get('guests', {});
-      (res.directory || []).forEach(registerKnownGuest);
-      (res.guests || []).forEach(name => registerKnownGuest({ displayName: name, fullName: name }));
-    } catch (e) { /* fallback uses known guests from posts/comments */ }
+      if (Array.isArray(res.directory) && res.directory.length) {
+        setGuestDirectory(res.directory);
+      }
+    } catch (e) { /* keeps cached Guests tab directory */ }
   }
 
   const filterUploader = () => ((state.filter.type === 'mine' || state.filter.type === 'guest') ? state.filter.uploader : '');
@@ -1406,6 +1463,9 @@
       }
       const data = await read('feed', q);
       if (gen !== state.gen) return;
+      if (Array.isArray(data.directory) && data.directory.length) {
+        setGuestDirectory(data.directory);
+      }
       if (reset) {
         el.posts.replaceChildren();
         state.cSince = (data.serverTime || Date.now()) - 60000;
@@ -2242,7 +2302,7 @@
     search.addEventListener('input', draw);
     Api.get('guests', {}).then(d => {
       guests = d.guests || [];
-      (d.directory || []).forEach(registerKnownGuest);
+      if (Array.isArray(d.directory) && d.directory.length) setGuestDirectory(d.directory);
       draw();
     }).catch(err => { list.replaceChildren(h('div', { class: 'none', text: err.message })); });
     return m.result;
@@ -2417,6 +2477,9 @@
     el.loginFirst.disabled = el.loginLast.disabled = el.loginNick.disabled = true;
     try {
       const res = await Api.post('login', { firstName, lastName, nickname });
+      if (Array.isArray(res.directory) && res.directory.length) {
+        setGuestDirectory(res.directory);
+      }
       const saved = Identity.set(res);
       Notifications.scanPosts(Array.from(state.posts.values()).map(e => e.data), false);
       toast('Welcome, ' + saved.displayName + '! 💙');
@@ -2430,38 +2493,45 @@
   }
 
   function runCircularPreloader() {
-    const duration = CONFIG.PRELOAD_MS;
+    const minDuration = CONFIG.PRELOAD_MS; // 3500ms (3.5s)
+    const maxDuration = 5000;              // 5000ms (5s cap)
     const circumference = 2 * Math.PI * 66;
     const start = performance.now();
 
+    let assetsDone = false;
     const preloadAssets = Promise.allSettled([
-      loadFeed(true),
       refreshGuestDirectory(),
+      loadFeed(true),
       document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve(),
       loadImage('assets/sfc-logo.png')
-    ]);
+    ]).then(() => { assetsDone = true; });
 
     return new Promise(resolve => {
       function tick(now) {
-        const elapsed = Math.min(duration, Math.max(0, now - start));
-        const t = elapsed / duration;
+        const elapsed = Math.max(0, now - start);
+        const t = Math.min(1, elapsed / minDuration);
         const eased = 1 - Math.pow(1 - t, 2.2);
-        const pct = Math.min(100, Math.round(eased * 100));
+        // Hold at 96% if the Guests tab / Feed network call is still finishing (up to 5s cap)
+        const pct = (t >= 1 && !assetsDone && elapsed < maxDuration)
+          ? 96
+          : Math.min(100, Math.round(eased * 100));
 
         if (el.loaderCircle) {
           const offset = circumference * (1 - pct / 100);
           el.loaderCircle.setAttribute('stroke-dashoffset', offset.toFixed(2));
         }
         if (el.loaderStatus) {
-          const phase = pct < 35
+          const phase = pct < 30
             ? 'Loading SFC assets… '
-            : (pct < 75 ? 'Syncing party gallery… ' : 'Ready to celebrate… ');
+            : (pct < 65 ? 'Loading SFC guest list… ' : (pct < 98 ? 'Syncing party gallery… ' : 'Ready to celebrate… '));
           el.loaderStatus.textContent = phase + pct + '%';
         }
 
-        if (elapsed < duration) {
+        if (elapsed < minDuration || (!assetsDone && elapsed < maxDuration)) {
           requestAnimationFrame(tick);
         } else {
+          if (el.loaderCircle) el.loaderCircle.setAttribute('stroke-dashoffset', '0');
+          if (el.loaderStatus) el.loaderStatus.textContent = 'Ready to celebrate… 100%';
           preloadAssets.finally(() => {
             el.loader.classList.add('fade-out');
             setTimeout(resolve, 360);
@@ -2474,26 +2544,16 @@
 
   /* ============================== MOCK BACKEND (demo mode) ============================== */
   const Mock = (() => {
-    const KEY = 'sfc_mock_v2';
+    const KEY = 'sfc_mock_v3';
     const PASS = 'sfc2026cab';
-    const DEFAULT_GUESTS = [
-      { firstName: 'Eron', lastName: 'Cuartero', nickname: 'Eron' },
-      { firstName: 'Juan', lastName: 'Dela Cruz', nickname: 'JDC' },
-      { firstName: 'Maria', lastName: 'Santos', nickname: '' },
-      { firstName: 'Sofia', lastName: 'Reyes', nickname: 'Sofi' },
-      { firstName: 'Paolo', lastName: 'Mendoza', nickname: 'Pao' },
-      { firstName: 'Bea', lastName: 'Villanueva', nickname: '' },
-      { firstName: 'Carlo', lastName: 'Bautista', nickname: 'Caloy' },
-      { firstName: 'Mika', lastName: 'Aquino', nickname: 'Miks' },
-      { firstName: 'Gabriel', lastName: 'Ramos', nickname: 'Gab' }
-    ];
-    const NAMES = ['Eron', 'JDC', 'Maria Santos', 'Sofi', 'Pao', 'Bea Villanueva', 'Caloy', 'Miks', 'Gab'];
+    const DEFAULT_GUESTS = SHEETS_GUESTS_TAB_SNAPSHOT.map(g => Object.assign({}, g));
+    const NAMES = DEFAULT_GUESTS.slice(0, 9).map(g => g.nickname ? g.nickname : (g.firstName + ' ' + g.lastName));
     const CAPTIONS = [
-      'Merry Christmas @Eron and our SFC family! #SFCChristmas2026 #MOPHCabanatuan 🎄💙',
+      'Merry Christmas @Wahfin and our SFC family! #SFCChristmas2026 #MOPHCabanatuan 🎄💙',
       'Swipe to see our chapter shots! #SFCFamily ✨',
       '',
       'Praised be Jesus and Mary! 🙌 #ChristInUs',
-      'Exchange gift time with @JDC and @Sofi! 🎁 #MerryChristmas',
+      'Exchange gift time with @Nikko Feleo and @Kelly Ando! 🎁 #MerryChristmas',
       '',
       'SFC family forever 💙 #SFCCabanatuan',
       'Worship and fellowship tonight! #Fellowship',
@@ -2744,8 +2804,10 @@
     $$('[data-date]').forEach(n => { n.textContent = CONFIG.DATE; });
     document.title = CONFIG.TITLE_MAIN + ' · ' + CONFIG.TITLE_CHAPTER + ' · ' + CONFIG.TITLE_EVENT;
 
-    // Seed default known guests into @mention directory
-    (Mock.DEFAULT_GUESTS || []).forEach(registerKnownGuest);
+    // Initialize @mention directory from the cached Google Sheets 'Guests' tab (or the Sheet snapshot)
+    // and then refresh it live from Google Sheets during runCircularPreloader() below.
+    const cachedDir = LS.get(K.directory, null);
+    setGuestDirectory(Array.isArray(cachedDir) && cachedDir.length ? cachedDir : SHEETS_GUESTS_TAB_SNAPSHOT);
     if (Identity.guest) registerKnownGuest(Identity.guest);
 
     if (state.admin) { document.body.classList.add('is-admin'); el.adminBanner.hidden = false; }
