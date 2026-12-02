@@ -159,6 +159,8 @@
     enter: $('#enterBtn'),
     feed: $('#feedView'),
     title: $('#galleryTitle'),
+    loggedInRow: $('#loggedInRow'),
+    loggedInName: $('#loggedInName'),
     notifBtn: $('#notifBtn'),
     notifBadge: $('#notifBadge'),
     info: $('#infoBtn'),
@@ -437,6 +439,7 @@
       };
       LS.set(K.guest, saved);
       registerKnownGuest(saved);
+      renderLoggedInPill();
       refreshAllLikeButtonsForGuest();
       return saved;
     },
@@ -456,6 +459,7 @@
       if (!yes) return;
       LS.del(K.guest);
       SS.del(K.entered);
+      renderLoggedInPill();
       refreshAllLikeButtonsForGuest();
       el.loginFirst.value = '';
       el.loginLast.value = '';
@@ -466,6 +470,17 @@
       showLoginView();
     }
   };
+
+  function renderLoggedInPill() {
+    if (!el.loggedInRow || !el.loggedInName) return;
+    const name = Identity.name;
+    if (name) {
+      el.loggedInName.textContent = name;
+      el.loggedInRow.hidden = false;
+    } else {
+      el.loggedInRow.hidden = true;
+    }
+  }
 
   /* ============================== API ============================== */
   class ApiError extends Error {}
@@ -865,7 +880,8 @@
           const cAuthor = norm(c.name);
           if (cAuthor === me) return;
 
-          const repliedToMe = c.replyTo && norm(c.replyTo) === me;
+          const replyMeta = parseReplyTo(c.replyTo);
+          const repliedToMe = replyMeta.targetName && norm(replyMeta.targetName) === me;
           const mentionedMe = isMentioningMe(c.text);
           const onMyPost = pAuthor === me;
 
@@ -1133,11 +1149,75 @@
     );
   }
 
+  /**
+   * Parses ReplyTo stored as "parentCommentId|TargetGuestName" (or legacy "TargetGuestName").
+   */
+  function parseReplyTo(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return { parentId: '', targetName: '' };
+    const idx = s.indexOf('|');
+    if (idx > 0) {
+      return { parentId: s.slice(0, idx).trim(), targetName: s.slice(idx + 1).trim() };
+    }
+    return { parentId: '', targetName: s };
+  }
+
+  /**
+   * Groups flat post comments into Instagram-style 2-level threads:
+   * returns { roots: Comment[], repliesByRoot: Map<rootId, Comment[]> }.
+   */
+  function groupCommentsIntoThreads(comments) {
+    const roots = [];
+    const byId = new Map();
+    const repliesByRoot = new Map();
+
+    (comments || []).forEach(c => { byId.set(c.id, c); });
+
+    (comments || []).forEach(c => {
+      const meta = parseReplyTo(c.replyTo);
+      let rootId = '';
+
+      if (meta.parentId && byId.has(meta.parentId)) {
+        // Walk up to the root comment if parentId itself is a reply
+        let cur = byId.get(meta.parentId);
+        let guard = 0;
+        while (cur && guard < 5) {
+          const pMeta = parseReplyTo(cur.replyTo);
+          if (pMeta.parentId && byId.has(pMeta.parentId) && pMeta.parentId !== cur.id) {
+            cur = byId.get(pMeta.parentId);
+            guard++;
+          } else {
+            break;
+          }
+        }
+        if (cur && cur.id !== c.id) rootId = cur.id;
+      } else if (meta.targetName) {
+        // Legacy fallback: attach to the most recent prior root comment by targetName
+        const targetKey = norm(meta.targetName);
+        for (let i = roots.length - 1; i >= 0; i--) {
+          if (norm(roots[i].name) === targetKey) {
+            rootId = roots[i].id;
+            break;
+          }
+        }
+      }
+
+      if (rootId) {
+        if (!repliesByRoot.has(rootId)) repliesByRoot.set(rootId, []);
+        repliesByRoot.get(rootId).push(c);
+      } else {
+        roots.push(c);
+      }
+    });
+
+    return { roots, repliesByRoot };
+  }
+
   function renderPost(p) {
     normalizePostMedia(p);
     harvestHashtagsAndUsersFromPost(p);
 
-    const entry = { data: p, replyTo: '', refs: {} };
+    const entry = { data: p, replyTo: '', expandedThreads: new Set(), refs: {} };
     const r = entry.refs;
 
     r.uploadBar = h('div', { class: 'post-upload-bar', hidden: !p._uploading });
@@ -1182,8 +1262,8 @@
 
     r.comments = h('div', { class: 'comments' });
 
-    // Inline Quick Emoji Bar + Replying Banner + Comment Composer with @ / # Autocomplete
-    const emojiBar = buildEmojiBar(entry);
+    // Inline Quick Emoji Bar (ONLY visible when there are 0 comments) + Replying Banner + Comment Composer
+    r.emojiBar = buildEmojiBar(entry);
     r.replyBarText = h('span');
     r.replyBar = h('div', { class: 'replying-bar', hidden: true },
       r.replyBarText,
@@ -1192,7 +1272,7 @@
         type: 'button',
         'aria-label': 'Cancel reply',
         text: '✕',
-        onclick: () => setInlineReplyTo(entry, '')
+        onclick: () => setInlineReplyTo(entry, '', '')
       })
     );
 
@@ -1208,7 +1288,7 @@
     attachAutocomplete(r.input, composerWrap, 'above');
 
     entry.el = h('article', { class: 'post', 'data-id': p.id },
-      r.uploadBar, head, media, actions, caption, r.comments, emojiBar, composerWrap
+      r.uploadBar, head, media, actions, caption, r.comments, r.emojiBar, composerWrap
     );
     updateLikeUI(entry);
     updateAdminUI(entry);
@@ -1216,8 +1296,8 @@
     return entry;
   }
 
-  function setInlineReplyTo(entry, targetName) {
-    entry.replyTo = targetName || '';
+  function setInlineReplyTo(entry, targetName, parentId) {
+    entry.replyTo = targetName ? (parentId ? parentId + '|' + targetName : targetName) : '';
     const r = entry.refs;
     if (!targetName) {
       r.replyBar.hidden = true;
@@ -1287,12 +1367,46 @@
     return btn;
   }
 
+  function buildInlineCommentRow(entry, c, rootId, isReply) {
+    const row = h('div', {
+      class: 'comment' + (isReply ? ' is-reply' : '') + (c.pending ? ' is-pending' : ''),
+      'data-cid': c.id
+    },
+      h('div', { class: 'comment-main' },
+        h('p', null, h('strong', { text: c.name + ': ' }), ...renderRichText(c.text)),
+        h('div', { class: 'comment-sub' },
+          h('time', { text: relTime(c.ts) }),
+          !c.pending ? h('button', {
+            class: 'comment-reply-btn',
+            type: 'button',
+            text: 'Reply',
+            onclick: () => setInlineReplyTo(entry, c.name, rootId)
+          }) : null
+        )
+      ),
+      !c.pending ? buildCommentLikeButton(entry, c) : null
+    );
+    if (state.admin && !c.pending) {
+      row.append(h('button', {
+        class: 'comment-x', type: 'button', 'aria-label': 'Hide comment by ' + c.name, text: '✕',
+        onclick: () => adminHideComment(entry, c)
+      }));
+    }
+    return row;
+  }
+
   function renderComments(entry) {
     const { data: p, refs: r } = entry;
     const list = p.comments || [];
     const n = list.length;
+
+    // Quick React emoji bar appears ONLY when there are 0 comments
+    if (r.emojiBar) r.emojiBar.hidden = n > 0;
+
     const cap = CONFIG.PREVIEW_COMMENTS; // 5 comments max inline
-    const show = n <= cap ? list : list.slice(-cap);
+    const { roots, repliesByRoot } = groupCommentsIntoThreads(list);
+    const showRoots = roots.length <= cap ? roots : roots.slice(-cap);
+
     r.comments.replaceChildren();
     if (n > cap) {
       r.comments.append(h('button', {
@@ -1300,30 +1414,34 @@
         onclick: () => openCommentsModal(entry)
       }));
     }
-    for (const c of show) {
-      const row = h('div', { class: 'comment' + (c.pending ? ' is-pending' : ''), 'data-cid': c.id },
-        h('div', { class: 'comment-main' },
-          h('p', null, h('strong', { text: c.name + ': ' }), ...renderRichText(c.text)),
-          h('div', { class: 'comment-sub' },
-            h('time', { text: relTime(c.ts) }),
-            !c.pending ? h('button', {
-              class: 'comment-reply-btn',
-              type: 'button',
-              text: 'Reply',
-              onclick: () => setInlineReplyTo(entry, c.name)
-            }) : null
-          )
-        ),
-        !c.pending ? buildCommentLikeButton(entry, c) : null
-      );
-      if (state.admin && !c.pending) {
-        row.append(h('button', {
-          class: 'comment-x', type: 'button', 'aria-label': 'Hide comment by ' + c.name, text: '✕',
-          onclick: () => adminHideComment(entry, c)
-        }));
+
+    for (const root of showRoots) {
+      const group = h('div', { class: 'comment-group' }, buildInlineCommentRow(entry, root, root.id, false));
+      const replies = repliesByRoot.get(root.id) || [];
+      if (replies.length) {
+        const expanded = entry.expandedThreads.has(root.id);
+        const visibleReplies = (replies.length > 2 && !expanded) ? replies.slice(0, 2) : replies;
+        const threadEl = h('div', { class: 'comment-thread' },
+          ...visibleReplies.map(rep => buildInlineCommentRow(entry, rep, root.id, true))
+        );
+        if (replies.length > 2) {
+          const hiddenCount = replies.length - 2;
+          threadEl.append(h('button', {
+            class: 'thread-toggle-btn',
+            type: 'button',
+            text: expanded ? 'Hide replies' : 'View replies (' + hiddenCount + ' more)',
+            onclick: () => {
+              if (expanded) entry.expandedThreads.delete(root.id);
+              else entry.expandedThreads.add(root.id);
+              renderComments(entry);
+            }
+          }));
+        }
+        group.append(threadEl);
       }
-      r.comments.append(row);
+      r.comments.append(group);
     }
+
     r.commentCount.textContent = n > 0 ? String(n) : '';
     if (typeof entry.modalRefresh === 'function') entry.modalRefresh();
   }
@@ -1332,7 +1450,7 @@
    * Instagram-style bottom-sheet comments drawer.
    * Always opens when pressing the comment icon (even at 0 comments) or clicking "View all N comments".
    */
-  function openCommentsModal(entry, initialReplyName) {
+  function openCommentsModal(entry, initialReplyName, initialParentId) {
     let modalReplyTo = '';
     const titleEl = h('h2', { text: 'Comments' });
     const listEl = h('div', { class: 'comments-sheet-list' });
@@ -1345,7 +1463,7 @@
         type: 'button',
         'aria-label': 'Cancel reply',
         text: '✕',
-        onclick: () => setModalReply('')
+        onclick: () => setModalReply('', '')
       })
     );
 
@@ -1369,57 +1487,90 @@
     });
     closeBtn.addEventListener('click', () => m.close(null));
 
-    function setModalReply(targetName) {
-      modalReplyTo = targetName || '';
-      if (!modalReplyTo) {
+    function setModalReply(targetName, parentId) {
+      modalReplyTo = targetName ? (parentId ? parentId + '|' + targetName : targetName) : '';
+      if (!targetName) {
         replyBarEl.hidden = true;
         return;
       }
-      replyTextEl.textContent = 'Replying to ' + modalReplyTo;
+      replyTextEl.textContent = 'Replying to ' + targetName;
       replyBarEl.hidden = false;
-      const prefix = '@' + modalReplyTo + ' ';
-      if (!inputEl.value.startsWith('@' + modalReplyTo)) {
+      const prefix = '@' + targetName + ' ';
+      if (!inputEl.value.startsWith('@' + targetName)) {
         inputEl.value = prefix + inputEl.value.replace(/^@[a-zA-Z0-9_.\s]+\s/, '');
       }
       inputEl.focus();
       try { inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length); } catch (e) {}
     }
 
+    function buildModalCommentRow(c, rootId, isReply) {
+      const row = h('div', {
+        class: 'ig-comment' + (isReply ? ' is-reply' : '') + (c.pending ? ' is-pending' : ''),
+        'data-cid': c.id
+      },
+        avatar(c.name),
+        h('div', { class: 'ig-comment-body' },
+          h('div', { class: 'ig-comment-meta' },
+            h('strong', { text: c.name }),
+            h('time', { text: relTime(c.ts) })
+          ),
+          h('p', { class: 'ig-comment-text' }, ...renderRichText(c.text)),
+          !c.pending ? h('div', { class: 'ig-comment-actions' },
+            h('button', {
+              class: 'comment-reply-btn',
+              type: 'button',
+              text: 'Reply',
+              onclick: () => setModalReply(c.name, rootId)
+            })
+          ) : null
+        ),
+        !c.pending ? buildCommentLikeButton(entry, c) : null
+      );
+      if (state.admin && !c.pending) {
+        row.append(h('button', {
+          class: 'comment-x', type: 'button', 'aria-label': 'Hide comment by ' + c.name, text: '✕',
+          onclick: () => adminHideComment(entry, c)
+        }));
+      }
+      return row;
+    }
+
     function drawList(scrollToBottom) {
       const comments = entry.data.comments || [];
       titleEl.textContent = comments.length ? 'Comments (' + comments.length + ')' : 'Comments';
+      // Quick React emoji bar appears ONLY when there are 0 comments
+      emojiBar.hidden = comments.length > 0;
       listEl.replaceChildren();
       if (!comments.length) {
         listEl.append(h('div', { class: 'comments-sheet-empty', text: 'No comments yet — tap an emoji below or start the conversation!' }));
         return;
       }
-      for (const c of comments) {
-        const row = h('div', { class: 'ig-comment' + (c.pending ? ' is-pending' : ''), 'data-cid': c.id },
-          avatar(c.name),
-          h('div', { class: 'ig-comment-body' },
-            h('div', { class: 'ig-comment-meta' },
-              h('strong', { text: c.name }),
-              h('time', { text: relTime(c.ts) })
-            ),
-            h('p', { class: 'ig-comment-text' }, ...renderRichText(c.text)),
-            !c.pending ? h('div', { class: 'ig-comment-actions' },
-              h('button', {
-                class: 'comment-reply-btn',
-                type: 'button',
-                text: 'Reply',
-                onclick: () => setModalReply(c.name)
-              })
-            ) : null
-          ),
-          !c.pending ? buildCommentLikeButton(entry, c) : null
-        );
-        if (state.admin && !c.pending) {
-          row.append(h('button', {
-            class: 'comment-x', type: 'button', 'aria-label': 'Hide comment by ' + c.name, text: '✕',
-            onclick: () => adminHideComment(entry, c)
-          }));
+      const { roots, repliesByRoot } = groupCommentsIntoThreads(comments);
+      for (const root of roots) {
+        const group = h('div', { class: 'ig-comment-group' }, buildModalCommentRow(root, root.id, false));
+        const replies = repliesByRoot.get(root.id) || [];
+        if (replies.length) {
+          const expanded = entry.expandedThreads.has(root.id);
+          const visibleReplies = (replies.length > 2 && !expanded) ? replies.slice(0, 2) : replies;
+          const threadEl = h('div', { class: 'ig-comment-thread' },
+            ...visibleReplies.map(rep => buildModalCommentRow(rep, root.id, true))
+          );
+          if (replies.length > 2) {
+            const hiddenCount = replies.length - 2;
+            threadEl.append(h('button', {
+              class: 'thread-toggle-btn',
+              type: 'button',
+              text: expanded ? 'Hide replies' : 'View replies (' + hiddenCount + ' more)',
+              onclick: () => {
+                if (expanded) entry.expandedThreads.delete(root.id);
+                else entry.expandedThreads.add(root.id);
+                drawList(false);
+              }
+            }));
+          }
+          group.append(threadEl);
         }
-        listEl.append(row);
+        listEl.append(group);
       }
       if (scrollToBottom) {
         requestAnimationFrame(() => { listEl.scrollTop = listEl.scrollHeight; });
@@ -1429,7 +1580,7 @@
     entry.modalRefresh = () => drawList(false);
     m.result.then(() => { entry.modalRefresh = null; });
     drawList(true);
-    if (initialReplyName) setModalReply(initialReplyName);
+    if (initialReplyName) setModalReply(initialReplyName, initialParentId || '');
 
     formEl.addEventListener('submit', async e => {
       e.preventDefault();
@@ -1437,7 +1588,7 @@
       if (!text) { inputEl.focus(); return; }
       const rTo = modalReplyTo;
       inputEl.value = '';
-      setModalReply('');
+      setModalReply('', '');
       await submitCommentText(entry, text, sendBtn, failedText => {
         if (!inputEl.value) inputEl.value = failedText;
       }, rTo);
@@ -2923,6 +3074,7 @@
     const cachedDir = LS.get(K.directory, null);
     setGuestDirectory(Array.isArray(cachedDir) && cachedDir.length ? cachedDir : SHEETS_GUESTS_TAB_SNAPSHOT);
     if (Identity.guest) registerKnownGuest(Identity.guest);
+    renderLoggedInPill();
 
     if (state.admin) { document.body.classList.add('is-admin'); el.adminBanner.hidden = false; }
 

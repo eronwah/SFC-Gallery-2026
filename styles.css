@@ -472,6 +472,40 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .topbar-titles { flex: 1; min-width: 0; }
 .topbar-actions { display: inline-flex; align-items: center; gap: 5px; flex: none; }
 .logout-btn:hover { color: var(--danger); border-color: #FECACA; background: #FEF2F2; }
+.topbar-user-row {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+}
+.logged-in-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  padding: 4px 12px;
+  border-radius: var(--pill);
+  background: var(--sky-soft);
+  border: 1px solid #BFDBFE;
+  color: var(--blue-dark);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.logged-in-pill strong {
+  font-family: var(--heading);
+  font-weight: 700;
+  color: var(--ink);
+}
+.logged-in-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: var(--pill);
+  background: #10B981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, .2);
+}
 
 .admin-banner {
   display: flex;
@@ -866,6 +900,101 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   font-weight: 500;
 }
 .view-all:hover { color: var(--blue); }
+
+/* ---------- Threaded Comment Replies (Smaller Indented Sub-Threads) ---------- */
+.comment-group {
+  display: grid;
+  gap: 4px;
+}
+.comment-thread {
+  margin: 2px 0 4px 16px;
+  padding-left: 10px;
+  border-left: 2px solid var(--line);
+  display: grid;
+  gap: 5px;
+}
+.comment.is-reply {
+  font-size: 12.5px;
+  line-height: 1.36;
+  gap: 6px;
+}
+.comment.is-reply .comment-sub {
+  font-size: 10.8px;
+  gap: 10px;
+}
+.comment.is-reply .comment-reply-btn {
+  font-size: 10.8px;
+}
+.comment.is-reply .comment-like-btn {
+  font-size: 10.8px;
+  padding: 2px 4px;
+}
+.comment.is-reply .comment-like-btn svg {
+  width: 12px;
+  height: 12px;
+}
+
+.ig-comment-group {
+  display: grid;
+  gap: 8px;
+}
+.ig-comment-thread {
+  margin: 0 0 2px 34px;
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+  display: grid;
+  gap: 10px;
+}
+.ig-comment.is-reply {
+  gap: 8px;
+}
+.ig-comment.is-reply .avatar {
+  width: 24px;
+  height: 24px;
+  font-size: 10.5px;
+  margin-top: 2px;
+}
+.ig-comment.is-reply .ig-comment-body {
+  font-size: 12.6px;
+  line-height: 1.38;
+}
+.ig-comment.is-reply .ig-comment-meta strong {
+  font-size: 12.2px;
+}
+.ig-comment.is-reply .ig-comment-meta time {
+  font-size: 10.8px;
+}
+.ig-comment.is-reply .comment-reply-btn {
+  font-size: 11px;
+}
+.ig-comment.is-reply .comment-like-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.thread-toggle-btn {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--blue);
+  font-family: var(--heading);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.thread-toggle-btn::before {
+  content: "";
+  display: inline-block;
+  width: 18px;
+  height: 1.5px;
+  background: var(--line);
+  border-radius: 2px;
+}
+.thread-toggle-btn:hover { color: var(--blue-dark); }
+.thread-toggle-btn:hover::before { background: var(--sky); }
 
 /* ---------- One-Tap Quick Emoji Reaction Bar ---------- */
 .emoji-bar {

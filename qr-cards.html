@@ -538,21 +538,165 @@
       const actions = document.createElement('div');
       actions.className = 'card-actions';
 
-      const dlBtn = document.createElement('button');
-      dlBtn.className = 'btn btn-outline btn-xs';
-      dlBtn.type = 'button';
-      dlBtn.textContent = '⬇ Download QR PNG';
-      dlBtn.onclick = () => {
+      const dlQrBtn = document.createElement('button');
+      dlQrBtn.className = 'btn btn-outline btn-xs';
+      dlQrBtn.type = 'button';
+      dlQrBtn.textContent = '⬇ Download QR PNG';
+      dlQrBtn.onclick = () => {
         const a = document.createElement('a');
-        a.download = 'SFC-Christmas-Party-2026-QR.png';
+        a.download = 'SFC-Christmas-Party-2026-QR-Only.png';
         a.href = canvas.toDataURL('image/png');
         a.click();
       };
 
-      actions.append(dlBtn);
+      const dlFullBtn = document.createElement('button');
+      dlFullBtn.className = 'btn btn-primary btn-xs';
+      dlFullBtn.type = 'button';
+      dlFullBtn.textContent = '⬇ Download Full PNG';
+      dlFullBtn.onclick = () => downloadFullCardPng(canvas, logo);
+
+      actions.append(dlQrBtn, dlFullBtn);
       card.append(inner, actions);
       cardsGrid.append(card);
     }
+  }
+
+  function roundRectPath(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function drawWrappedText(ctx, text, cx, startY, maxWidth, lineHeight) {
+    const words = String(text).split(' ');
+    let line = '';
+    let y = startY;
+    for (let i = 0; i < words.length; i++) {
+      const test = line ? line + ' ' + words[i] : words[i];
+      if (ctx.measureText(test).width > maxWidth && line) {
+        ctx.fillText(line, cx, y);
+        line = words[i];
+        y += lineHeight;
+      } else {
+        line = test;
+      }
+    }
+    if (line) ctx.fillText(line, cx, y);
+  }
+
+  function downloadFullCardPng(qrCanvas, logoImg) {
+    const W = 1200;
+    const H = 1680;
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const ctx = c.getContext('2d');
+
+    // Outer card background (#F4F7FC)
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, W, H);
+    roundRectPath(ctx, 24, 24, W - 48, H - 48, 56);
+    ctx.fillStyle = '#F4F7FC';
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#DCE5F4';
+    ctx.stroke();
+
+    // Inner framed gradient card (#FFFFFF -> #F4F7FC)
+    const ix = 76, iy = 76, iw = W - 152, ih = H - 152;
+    const grad = ctx.createLinearGradient(0, iy, 0, iy + ih);
+    grad.addColorStop(0, '#FFFFFF');
+    grad.addColorStop(1, '#F4F7FC');
+    roundRectPath(ctx, ix, iy, iw, ih, 40);
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#BFDBFE';
+    ctx.stroke();
+
+    const cx = W / 2;
+
+    // Logo
+    if (logoImg && logoImg.complete && logoImg.naturalWidth) {
+      const targetH = 190;
+      const ratio = logoImg.naturalWidth / logoImg.naturalHeight;
+      const targetW = targetH * ratio;
+      ctx.drawImage(logoImg, cx - targetW / 2, 130, targetW, targetH);
+    }
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+
+    // Eyebrow
+    ctx.fillStyle = '#1D4ED8';
+    ctx.font = '700 28px "Plus Jakarta Sans", Inter, system-ui, sans-serif';
+    ctx.fillText('OFFICIAL PHOTO GALLERY', cx, 355);
+
+    // 3-Line Title Hierarchy
+    ctx.fillStyle = '#0F172A';
+    ctx.font = '800 52px "Plus Jakarta Sans", Inter, system-ui, sans-serif';
+    ctx.fillText('Singles for Christ - Cabanatuan', cx, 412);
+
+    ctx.fillStyle = '#1D4ED8';
+    ctx.font = '700 36px "Plus Jakarta Sans", Inter, system-ui, sans-serif';
+    ctx.fillText('MOPH CHAPTER', cx, 486);
+
+    ctx.fillStyle = '#0F172A';
+    ctx.font = '600 34px "Plus Jakarta Sans", Inter, system-ui, sans-serif';
+    ctx.fillText('Christmas Party 2026', cx, 540);
+
+    ctx.fillStyle = '#64748B';
+    ctx.font = '500 30px Inter, system-ui, sans-serif';
+    ctx.fillText('December 12, 2026', cx, 592);
+
+    // White QR container box with subtle shadow
+    const boxSize = 620;
+    const bx = cx - boxSize / 2;
+    const by = 668;
+    ctx.save();
+    ctx.shadowColor = 'rgba(15, 38, 84, 0.08)';
+    ctx.shadowBlur = 28;
+    ctx.shadowOffsetY = 10;
+    roundRectPath(ctx, bx, by, boxSize, boxSize, 42);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    ctx.restore();
+
+    roundRectPath(ctx, bx, by, boxSize, boxSize, 42);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#DCE5F4';
+    ctx.stroke();
+
+    // Draw high-res QR code centered inside white box
+    const qrPad = 36;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(qrCanvas, bx + qrPad, by + qrPad, boxSize - qrPad * 2, boxSize - qrPad * 2);
+    ctx.imageSmoothingEnabled = true;
+
+    // Bottom CTA & Description
+    ctx.fillStyle = '#0F3D91';
+    ctx.font = '700 40px "Plus Jakarta Sans", Inter, system-ui, sans-serif';
+    ctx.fillText('Scan to Sign In & Share Photos', cx, 1345);
+
+    ctx.fillStyle = '#64748B';
+    ctx.font = '500 30px Inter, system-ui, sans-serif';
+    drawWrappedText(
+      ctx,
+      'Enter your First & Last Name to check in, snap or upload party photos, and heart your favorites!',
+      cx,
+      1412,
+      820,
+      44
+    );
+
+    const a = document.createElement('a');
+    a.download = 'SFC-Christmas-Party-2026-Full-Card.png';
+    a.href = c.toDataURL('image/png');
+    a.click();
   }
 
   baseUrlInput.addEventListener('input', renderCards);
